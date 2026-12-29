@@ -1,0 +1,24 @@
+# What comes in when the page opens, what happens under the pointer, and a button that plays it all again.
+import gsap
+
+struct App { intro: gsap.Line }
+
+fn start(g: gsap.Line) -> App {
+  let t = gsap.timeline(g, "duration: 0.6, ease: power3.out")
+  gsap.from(t, "h1, .lead", "y: 40, opacity: 0, stagger: 0.12")
+  gsap.from(t, ".card", "y: 60, rotation: 4, opacity: 0, stagger: 0.1, at: <0.2")
+  gsap.to(t, "#one", "text: 0 -> 48,210, duration: 1.4, ease: power1.out, at: <0.2")
+  gsap.to(t, "#two", "text: 0 -> 1,936, duration: 1.4, ease: power1.out, at: <")
+  gsap.to(t, "#three", "text: 0 -> 2.4%, duration: 1.4, ease: power1.out, at: <")
+  gsap.to(t, ".bar i", "width: 72%, background-color: #d9622b, duration: 1.4, at: <")
+  gsap.from(t, "#again", "scale: 0, ease: back.out(2), at: -=0.4")
+
+  gsap.to(g, ".dot", "x: 320, duration: 1.6, ease: sine.inOut, repeat: -1, yoyo: true")
+  App { intro: t }
+}
+
+fn turn(g: gsap.Line, a: inout App) {
+  if gsap.hovered(g, ".card") { gsap.to(g, gsap.which(g), "y: -8, box-shadow: 0px 14px 28px rgba(28, 36, 48, 0.22), duration: 0.25") }
+  if gsap.left(g, ".card") { gsap.to(g, gsap.which(g), "y: 0, box-shadow: 0px 2px 6px rgba(28, 36, 48, 0.12), duration: 0.4") }
+  if gsap.clicked(g, "#again") { gsap.restart(a.intro) }
+}

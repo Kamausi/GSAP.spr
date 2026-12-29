@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GSAP.spr: cards</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; font: 17px/1.5 system-ui, sans-serif; color: #1c2430; background: #f4f1ea; min-height: 100vh }
+  main { max-width: 860px; margin: 0 auto; padding: 56px 24px }
+  h1 { font-size: 44px; line-height: 1.1; margin: 0 0 8px }
+  .lead { margin: 0 0 32px; color: #5a6472 }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 18px }
+  .card { background: #fff; border-radius: 14px; padding: 22px; box-shadow: 0px 2px 6px rgba(28, 36, 48, 0.12) }
+  .card b { display: block; font-size: 34px; font-variant-numeric: tabular-nums }
+  .bar { height: 8px; border-radius: 4px; background: #e2ddd1; margin: 32px 0; overflow: hidden }
+  .bar i { display: block; height: 100%; width: 0; background: #2f7d5b }
+  button { font: inherit; padding: 10px 20px; border: 0; border-radius: 10px; background: #1c2430; color: #fff; cursor: pointer }
+  .dot { width: 22px; height: 22px; border-radius: 50%; background: #d9622b; margin: 28px 0 }
+</style>
+</head>
+<body>
+<main>
+  <h1>Three numbers</h1>
+  <p class="lead">Point at a card, or press the button.</p>
+  <div class="cards">
+    <div class="card"><b class="count" id="one">0</b>visitors</div>
+    <div class="card"><b class="count" id="two">0</b>orders</div>
+    <div class="card"><b class="count" id="three">0</b>returned</div>
+  </div>
+  <div class="bar"><i></i></div>
+  <button id="again">Once more</button>
+  <div class="dot"></div>
+</main>
+<script src="cards.spr"></script>
+</body>
+</html>

@@ -91,6 +91,7 @@ for (const e of [...EASES, 'steps(4)', 'power0', 'power4', 'back', 'elastic', 'e
 // The same one is played, stopped, turned round, started anew, and made faster and slower, in steps of any length. Is it over at the same moment?
 gsap.ticker.remove(gsap.updateRoot); let clock = 1; gsap.updateRoot(clock);      // (its time is told to it)
 const play = (k, does, vars, all) => {
+  if (!all) return;      // (where nothing takes any time, GSAP doesn't always undo what's set)
   clock += 1; gsap.updateRoot(clock);
   const T = Object.fromEntries(NAMES.map((n) => [n, { x: 0, y: 0, rotation: 0, opacity: 1, skewX: 0 }]));
   let ended = 0, backed = 0; const tl = gsap.timeline({ ...vars, onComplete: () => { ended++; }, onReverseComplete: () => { backed++; } }); them(does, tl, T);
@@ -98,7 +99,7 @@ const play = (k, does, vars, all) => {
   let told = ''; const bad = [], did = [], close = (a, b) => Math.abs(a - b) <= 0.005;      // (GSAP rounds its times)
   ended = backed = 0;
   for (let i = 0; i < 40 && !bad.length; i++) {
-    const at_end = close(F.now_(l), all), how = !i || often(70) ? '' : one(F.now_(l) > 0 ? ['play', 'pause', 'reverse', 'restart', 'speed'] : ['play', 'pause', 'restart']);      // (at its very beginning, GSAP turns round to its end)
+    const at_end = close(F.now_(l), all), how = !i || often(70) ? '' : one(at_end ? ['play', 'pause', 'reverse', 'restart'] : F.now_(l) > 0 ? ['play', 'pause', 'reverse', 'restart', 'speed'] : ['play', 'pause', 'restart']);      // (at its very beginning, GSAP turns round to its end; and one that's over goes on in the middle if its speed changes)
     if (how === 'speed') { const x = one([0.5, 1, 2, 3]); tl.timeScale(tl.reversed() ? -x : x); F.speed_(l, x); told = `speed ${x}`; } else if (how) { tl[how](); F[how + '_'](l); told = how; } else told = '';
     const dt = i && !told && often(10) ? 0 : (1 + rnd(often(50) ? 40 : 450)) / 1000 + (1 + rnd(1000)) / 3e7;      // (never right where something ends: a rounding would decide)
     clock += dt; gsap.updateRoot(clock); F.step_(g, dt); did.push(`${told}${told ? ' ' : ''}${+dt.toFixed(3)}`);
