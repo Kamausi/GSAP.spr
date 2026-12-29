@@ -82,6 +82,34 @@ The curves are `none`, `power1` to `power4`, `sine`, `expo`, `circ`, `back`, `el
 
 If you know GSAP: [what's called what, and what's different](docs/from-gsap.md).
 
+## How fast it is
+
+Milliseconds on the page's main thread (scripts, styles and layout), the middle of five rounds. The best library in each row is bold:
+
+| | GSAP.spr | GSAP | anime.js | Motion | by hand |
+|---|---:|---:|---:|---:|---:|
+| 2,000 movements made | **72.3** | 95.5 | 103 | 224 | 53.4 |
+| 2,000 movements, a frame | **5.35** | 11.6 | 5.97 | 9.07 | 5.32 |
+| one movement of 2,000 things, a frame | 4.44 | 12.6 | **3.08** | 9.59 | 3.95 |
+| colour, width and corners of 1,000, a frame | 4.45 | **3.31** | 4.85 | 4.59 | 4.36 |
+| a timeline with 500 movements made | 5.55 | **2.73** | 13.1 | 28.0 | 0.60 |
+| jump to another time in it | 1.01 | 1.22 | **0.73** | 1.27 | 0.78 |
+| all of them (geometric mean) | **5.92** | 7.33 | 6.67 | 12.1 | 3.63 |
+
+- **Where it's behind:** GSAP makes a long timeline twice as fast. It's also quicker with colours and widths, because it rounds them to whole numbers, so there's less to
+  draw anew; GSAP.spr doesn't round. anime.js is ahead when one movement has very many things, and at jumping about.
+- **Motion hands its movements to the browser**, so its scripts take next to nothing while things move (0.02 ms a frame). What it costs is in the styles. If the page is busy with
+  something else, its movements go on smoothly and those of all the others here don't.
+- **The script is larger:** 217 KB, 70 zipped. GSAP is 72 and 28, anime.js 51 and 20, Motion 83 and 32.
+- **Not measured:** painting. The machine has no graphics card, so that would say nothing about yours.
+
+GSAP 3.15.1, anime.js 5.1.0, Motion 15.0.3 and Sprout 0.6.2 in Chromium on a Xeon at 2.1 GHz. To run it yourself:
+
+```
+npm install --prefix ../libs gsap animejs motion esbuild
+LIBS=../libs node bench/run.js 5     # needs Playwright
+```
+
 ## Tests
 
 ```
