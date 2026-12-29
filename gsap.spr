@@ -1,0 +1,767 @@
+# Movement for web pages, after the example of GSAP.
+#
+#   import gsap
+#
+#   fn start(g: gsap.Line) {
+#     let t = gsap.timeline(g, "duration: 0.8, ease: power2")
+#     gsap.from(t, "h1", "y: 60, opacity: 0")
+#     gsap.from(t, ".card", "y: 100, opacity: 0, stagger: 0.1, at: -=0.4")
+#     gsap.to(g, ".sun", "rotation: 360, duration: 20, ease: none, repeat: -1")
+#   }
+#
+# Everything is on a line of time: the page's own (`g`), or another one that lies on that (`timeline`). A movement is a line
+# as well, so all of them can be paused, turned round or sent to another time in the same way.
+#
+# Nothing in here touches a page: `step` works out all numbers, and says which things have changed. What a page has to be
+# asked for (where something is before it moves) is in `asks`.
+
+# ---- what there is ----
+
+# A line of time in the hands of a program.
+struct Line { s: Stage, n: int, id: int }
+
+# Its own time is at + (t - mark) * rate, where t is the time of the line that it's on.
+struct Span {
+  id: int,                # places are used again, so a number of its own; 0: it's gone
+  up: int,                # the line that it's on; 0: none
+  top: int,               # the id of the one right on the page's line that it's on, or its own
+  next: int,              # the ones after it and before it there, in the order in which they begin; 0: none
+  before: int,
+  first: int,             # the first and the last one on it
+  last: int,
+  kind: int,              # TIMES: others are on it; MOVES: it moves things
+  bits: int,
+  plan: int,              # what the program said about it
+  curve: int,             # how it speeds up and slows down
+  from: int,              # which of `who` it moves, up to `to`
+  to: int,
+  many: int,              # how often it's repeated; -1: for ever
+  begin: float,           # where it begins on the line that it's on
+  once: float,            # how long it takes once,
+  rest: float,            # and the break before it's repeated
+  long: float,            # how long one of those that it moves takes (they may begin one after the other)
+  mark: float,
+  at: float,
+  rate: float,            # 1: as fast as the line that it's on; below 0: backwards; 0: it stands still
+  speed: float            # how fast it goes when it does
+}
+let TIMES = 1
+let MOVES = 2
+
+# `bits` of a line
+let YOYO = 1              # every other time, it goes back
+let FROM = 2              # what the program said is where it begins, and not where it ends
+let STALE = 4             # it, or one on it, has to be shown again, even if its time is the same
+let LINKED = 8            # it's among those on `up`
+let EVEN = 16             # all that it moves begins and ends together
+let UNDERWAY = 32         # and has begun
+let BACK = 64             # it goes backwards, or will when it goes on
+let CLAIMS = 128          # it takes its numbers back, if another line has any of them now
+let ANEW = 256            # it was started again since the last step
+
+# How far something has come (0 to 1) after which part of its time.
+struct Curve { kind: int, way: int, a: float, b: float, c: float, d: float }
+let NONE = 0
+let POWER = 1
+let SINE = 2
+let EXPO = 3
+let CIRC = 4
+let BACKS = 5
+let ELASTIC = 6
+let BOUNCE = 7
+let STEPS = 8
+let BEZIER = 9
+let IN = 1
+let OUT = 2
+let BOTH = 3
+
+# One thing that a movement is about: "x: 100"
+struct Want {
+  which: int,             # which of the numbers that everything has; -1: it's something else, called `name`
+  name: str,
+  sort: int,              # GOAL, MORE ("+=5"), FACTOR ("*=2"), ANY ("random(1, 5)") or ONE_OF ("random([1, 5])")
+  a: float,
+  b: float,
+  c: float,
+  goal: str,              # the words themselves
+  first: str,             # "0 -> 100": where it begins, if that was said
+  begins: bool
+}
+let GOAL = 0
+let MORE = 1
+let FACTOR = 2
+let ANY = 3
+let ONE_OF = 4
+
+# What the program said about a line: "x: 100, duration: 2, ease: power2"
+struct Plan {
+  first: int,             # which of `want` belong to it, up to `last`
+  last: int,
+  touches: int,           # MOVED, SEEN: what of a thing changes
+  begins: bool,           # where something begins was said, so that can be seen before the movement begins
+  long: float,            # below 0: it wasn't said
+  delay: float,
+  curve: int,             # -1: it wasn't said
+  many: int,
+  rest: float,
+  yoyo: bool,
+  paused: bool,
+  speed: float,
+  spread: int,            # ALONE, EACH or TOTAL: do they begin one after the other?
+  gap: float,             # how much later the next one begins, or when the last one does. (From the middle or both ends, two begin at
+  # once, and the next ones later: all of them take as long as they would from the start.)
+  side: int,              # who begins: START, END, CENTER, EDGES, SHUFFLED, or 10 and more for a certain one
+  at: str
+}
+let ALONE = 0
+let EACH = 1
+let TOTAL = 2
+let START = 0
+let END = 1
+let CENTER = 2
+let EDGES = 3
+let SHUFFLED = 4
+
+# Anything else about a thing that has numbers in it: "10px", "rgb(1, 2, 3)"
+struct Cell { on: int, name: int, next: int, slot: int, many: int, shape: int, known: bool }
+
+struct Stage {
+  now: [int],             # numbers that change all the time: their places are below
+  clock: [float],
+  span: [Span],
+  shown: [float],         # for each line: which of its own times can be seen now; below 0: it hasn't begun
+  inner: [float],         # and what time that is for those on it
+  ended: [int],           # in which step it came to its end
+  plan: [Plan],
+  plans: Table,           # what the program said -> which plan that is
+  want: [Want],
+  curve: [Curve],
+  curves: Table,
+  labels: Table,          # "number of the line/name" -> which of the next ones: when that is
+  times: [float],
+  who: [int],             # what's moved: for each thing in a movement, which one it is,
+  wait: [float],          # how long it waits,
+  state: [int],           # NEW, READY, WAITS, GOING or OVER,
+  track: [int],           # and where its numbers begin in the next lists (up to where the next one's do)
+  slot: [int],            # for each number that's moved: where it is in `num`; below 0: it's cell -slot
+  base: [float],          # where it begins, and where it ends; for a cell, where those numbers are in `extra`
+  goal: [float],
+  extra: [float],
+  num: [float],           # all the numbers there are, as they are now
+  owner: [int],           # for each of those: the line that has it (`top`)
+  row: [int],             # for each thing: where its numbers begin in `num`; 0: nobody has asked for them yet
+  uses: [int],            # which of them are of any use: bits, as in `use_of`
+  dirty: [int],           # MOVED, SEEN: what has changed in this step
+  changed: [int],         # which things those are (`MANY` of them)
+  cell: [Cell],
+  cells: [int],           # for each thing: its first cell; 0: none
+  asks: [int],            # what the page has to say before this step can go on
+  prime: [int],           # lines whose beginning has to be seen at once
+  names: Table,           # what things are called -> which one that is
+  called: [str]
+}
+let NEW = 0
+let READY = 1             # it knows where it begins, but hasn't begun
+let WAITS = 2             # it has before, and does so again when its turn comes
+let GOING = 3
+let OVER = 4
+
+# The places in `now`
+let STEP = 0              # how many steps there have been
+let HALF = 1              # 1: the page was asked for something in the middle of this one
+let LATEST = 2            # how many lines have been made
+let SEED = 3
+let AWAKE = 4             # 1: something still moves
+let NEWS = 5              # 1: something has happened that the program may want to know
+let MANY = 6              # how many things have changed
+
+# The numbers that everything has: x, y, z, xPercent, yPercent, rotation, rotationX, rotationY, scaleX, scaleY, skewX, skewY, opacity
+let ACROSS = 16           # how many places they take
+let OPACITY = 12
+let MOVED = 1             # `dirty`: one of the first twelve has changed
+let SEEN = 2              # opacity has
+let FOREVER = 1000000000.0
+
+# Which number belongs to some words. What a page keeps has to be in lists, so this one is made of three.
+struct Table { spot: [int], words: [str], value: [int] }
+
+# ---- small helpers ----
+
+fn table() -> Table { Table { spot: array(16, 0), words: [""], value: [0] } }
+fn hash(s: str) -> int <pure> { var h = 7; for i in 0..len(s) { h = wrap_mul(h ^ (code(s[i]) or 0), 0x01000193) & 0x7fffffff }; h ^ (h >> 15) }
+# The number for the words s; -1: there's none
+fn look(t: Table, s: str) -> int {
+  let mask = len(t.spot) - 1; var i = hash(s) & mask
+  while true { let k = t.spot[i] or 0; if k == 0 { return 0 - 1 }; if (t.words[k] or "") == s { return t.value[k] or 0 }; i = (i + 1) & mask }
+  0 - 1
+}
+fn keep(t: Table, s: str, v: int) {
+  let spot = t.spot; push(t.words, s); push(t.value, v)
+  if len(t.words) * 2 > len(spot) {
+    for i in 0..len(spot) { try { spot[i] = 0 } else { }; push(spot, 0) }
+    for k in 1..len(t.words) { settle(spot, t.words[k] or "", k) }
+  } else { settle(spot, s, len(t.words) - 1) }
+}
+fn settle(spot: [int], s: str, k: int) { let mask = len(spot) - 1; var i = hash(s) & mask; while (spot[i] or 0) != 0 { i = (i + 1) & mask }; try { spot[i] = k } else { } }
+
+fn get_(s: Stage, i: int) -> int { s.now[i] or 0 }
+fn set_(s: Stage, i: int, v: int) { let now = s.now; try { now[i] = v } else { } }
+# Times are rounded, so that 0.1 + 0.2 is as long as 0.3.
+fn even_time(t: float) -> float <pure> { if t < 100000000.0 { float(floor(t * 10000000.0 + 0.5)) / 10000000.0 } else { t } }
+fn whole_of(x: Span) -> float <pure> { if x.many < 0 { FOREVER } else { x.once * float(x.many + 1) + x.rest * float(x.many) } }
+fn has_in(s: str, p: str) -> bool { if let i = find(s, p) { true } else { false } }
+fn after(s: str, i: int) -> str { slice(s, i, len(s)) or "" }
+fn chance(s: Stage) -> float { let x = (get_(s, SEED) * 48271) % 2147483647; set_(s, SEED, x); float(x) / 2147483647.0 }
+
+# The page's own line, on which everything else lies.
+fn stage() -> Line {
+  let none = Span { id: 0, up: 0, top: 0, next: 0, before: 0, first: 0, last: 0, kind: 0, bits: 0, plan: 0, curve: 0, from: 0, to: 0, many: 0, begin: 0.0, once: 0.0, rest: 0.0, long: 0.0, mark: 0.0, at: 0.0, rate: 0.0, speed: 1.0 }
+  let s = Stage {
+    now: array(8, 0), clock: [0.0], span: [none, none], shown: [0.0, 0.0], inner: [0.0, 0.0], ended: [0, 0], plan: [], plans: table(), want: [], curve: [], curves: table(), labels: table(), times: [],
+    who: [], wait: [], state: [], track: [0], slot: [], base: [], goal: [], extra: [], num: array(ACROSS, 0.0), owner: array(ACROSS, 0),
+    row: [0], uses: [0], dirty: [0], changed: [], cell: [Cell { on: 0, name: 0, next: 0, slot: 0, many: 0, shape: 0, known: false }], cells: [0], asks: [], prime: [], names: table(), called: [""]
+  }
+  let span = s.span; try { span[1].id = 1 } else { }; try { span[1].kind = TIMES } else { }; try { span[1].once = FOREVER } else { }; try { span[1].rate = 1.0 } else { }
+  set_(s, SEED, 1); set_(s, LATEST, 1); let nothing = plan_of(s, ""); let usual = curve_of(s, "power1")
+  Line { s: s, n: 1, id: 1 }
+}
+
+# ---- what the program says about a line ----
+
+# Commas between brackets don't count: "x: random(1, 5), y: 3"
+fn pieces(s: str, by: str) -> [str] {
+  let raw = split(s, by); if !has_in(s, "(") { return raw }
+  let all: [str] = []; var open = 0; var sofar = ""; var some = false
+  for p in raw {
+    sofar = if some { sofar + by + p } else { p }
+    open += len(split(p, "(")) - len(split(p, ")")); some = open > 0
+    if !some { push(all, sofar) }
+  }
+  if some { push(all, sofar) }
+  all
+}
+# What's between the brackets of "name(a, b)", as numbers
+fn inside_of(s: str) -> [float] {
+  let all: [float] = []; let a = find(s, "(") or 0 - 1; if a < 0 { return all }
+  for p in split(replace(replace(replace(after(s, a + 1), ")", ""), "[", ""), "]", ""), ",") { if let x = to_float(trim(p)) { push(all, x) } }
+  all
+}
+
+fn plan_of(s: Stage, how: str) -> int {
+  let there = look(s.plans, how); if there >= 0 { return there }
+  let first = len(s.want); var touches = 0; var begins = false
+  var long = 0.0 - 1.0; var delay = 0.0; var curve = 0 - 1; var many = 0; var rest = 0.0; var yoyo = false; var paused = false; var speed = 1.0
+  var spread = ALONE; var gap = 0.0; var side = START; var place = ""
+  for one in pieces(how, if has_in(how, ";") { ";" } else { "," }) {
+    let i = find(one, ":") or 0 - 1
+    if i > 0 {
+      let key = trim(slice(one, 0, i) or ""); let v = trim(after(one, i + 1))
+      if key == "duration" { long = max(to_float(v) or 0.0, 0.0) }
+      else if key == "delay" { delay = to_float(v) or 0.0 }
+      else if key == "ease" { curve = curve_of(s, v) }
+      else if key == "repeat" { many = to_int(v) or 0 }
+      else if key == "rest" || key == "repeatDelay" { rest = max(to_float(v) or 0.0, 0.0) }
+      else if key == "yoyo" { yoyo = v != "false" }
+      else if key == "paused" { paused = v != "false" }
+      else if key == "speed" { speed = to_float(v) or 1.0; if speed <= 0.0 { speed = 1.0 } }
+      else if key == "at" { place = v }
+      else if key == "stagger" {
+        spread = EACH; var word = ""
+        for w in split(v, " ") {
+          if let x = to_float(w) { if word == "from" { side = 10 + max(floor(x), 0) } else { gap = x }; if word == "total" { spread = TOTAL } }
+          else if w == "end" { side = END } else if w == "center" { side = CENTER } else if w == "edges" { side = EDGES } else if w == "random" { side = SHUFFLED }
+          word = w
+        }
+      } else { touches = touches | wanted(s, key, v); if has_in(v, "->") { begins = true } }
+    }
+  }
+  push(s.plan, Plan { first: first, last: len(s.want), touches: touches, begins: begins, long: long, delay: delay, curve: curve, many: many, rest: rest, yoyo: yoyo, paused: paused, speed: speed, spread: spread, gap: gap, side: side, at: place })
+  let n = len(s.plan) - 1; keep(s.plans, how, n); n
+}
+
+# One "name: value" that isn't about the line itself. Gives which part of a thing it changes.
+fn wanted(s: Stage, key: str, v: str) -> int {
+  var i = place_of(key); let ways = split(v, "->"); var first = ""; var goal = v
+  if len(ways) > 1 { first = trim(ways[0] or ""); goal = trim(ways[len(ways) - 1] or "") }
+  var sort = GOAL; var a = 0.0; var b = 0.0; var c = 0.0
+  if starts_with(goal, "+=") { sort = MORE; a = to_float(after(goal, 2)) or 0.0 }
+  else if starts_with(goal, "-=") { sort = MORE; a = 0.0 - (to_float(after(goal, 2)) or 0.0) }
+  else if starts_with(goal, "*=") { sort = FACTOR; a = to_float(after(goal, 2)) or 1.0 }
+  else if starts_with(goal, "random(") {
+    let given = inside_of(goal); sort = if has_in(goal, "[") { ONE_OF } else { ANY }; a = given[0] or 0.0; b = given[1] or a; c = given[2] or 0.0
+  } else {
+    a = to_float(goal) or 0.0
+    if i >= 0 && i < 2 && ends_with(goal, "%") { i += 3; a = to_float(slice(goal, 0, len(goal) - 1) or "") or 0.0 }
+    else if i >= 0 && ends_with(goal, "px") { a = to_float(slice(goal, 0, len(goal) - 2) or "") or 0.0 }
+  }
+  push(s.want, Want { which: i, name: if i < 0 { key } else { "" }, sort: sort, a: a, b: b, c: c, goal: goal, first: first, begins: len(ways) > 1 })
+  if key == "scale" { push(s.want, Want { which: i + 1, name: "", sort: sort, a: a, b: b, c: c, goal: goal, first: first, begins: len(ways) > 1 }) }
+  if i < 0 { 0 } else if i == OPACITY { SEEN } else { MOVED }
+}
+# Which of the numbers that everything has that is; -1: none
+fn place_of(key: str) -> int {
+  if key == "x" { 0 } else if key == "y" { 1 } else if key == "z" { 2 } else if key == "xPercent" { 3 } else if key == "yPercent" { 4 }
+  else if key == "rotation" || key == "rotate" || key == "rotationZ" { 5 } else if key == "rotationX" || key == "rotateX" { 6 } else if key == "rotationY" || key == "rotateY" { 7 }
+  else if key == "scale" || key == "scaleX" { 8 } else if key == "scaleY" { 9 } else if key == "skewX" || key == "skew" { 10 } else if key == "skewY" { 11 }
+  else if key == "opacity" || key == "alpha" { OPACITY } else { 0 - 1 }
+}
+# What the page has to write for it: 1: x and y, 2: z, 4: percent, 8: rotation, 16: the two others, 32: scale, 64: skew
+fn use_of(which: int) -> int {
+  if which < 2 { 1 } else if which == 2 { 2 } else if which < 5 { 4 } else if which == 5 { 8 } else if which < 8 { 16 } else if which < 10 { 32 } else if which < 12 { 64 } else { 0 }
+}
+
+# ---- curves ----
+
+fn curve_of(s: Stage, name: str) -> int {
+  let there = look(s.curves, name); if there >= 0 { return there }
+  let words = split(split(name, "(")[0] or "", "."); let first = words[0] or ""; let given = inside_of(name); let last = words[1] or ""
+  let way = if last == "inOut" { BOTH } else if last == "in" { IN } else { OUT }
+  var kind = NONE; var a = 1.0; var b = 0.0; var c = 0.0; var d = 0.0; var side = way
+  if starts_with(first, "power") { let p = to_int(after(first, 5)) or 1; if p > 0 { kind = POWER; a = float(p + 1) } }
+  else if first == "quad" { kind = POWER; a = 2.0 }
+  else if first == "cubic" && len(given) == 4 { kind = BEZIER; side = IN; a = given[0] or 0.0; b = given[1] or 0.0; c = given[2] or 1.0; d = given[3] or 1.0 }
+  else if first == "cubic" { kind = POWER; a = 3.0 }
+  else if first == "quart" { kind = POWER; a = 4.0 }
+  else if first == "quint" || first == "strong" { kind = POWER; a = 5.0 }
+  else if first == "sine" { kind = SINE } else if first == "expo" { kind = EXPO } else if first == "circ" { kind = CIRC } else if first == "bounce" { kind = BOUNCE }
+  else if first == "back" { kind = BACKS; a = given[0] or 1.70158 }
+  else if first == "elastic" {
+    let high = given[0] or 1.0; kind = ELASTIC; a = max(high, 1.0); b = (given[1] or (if way == BOTH { 0.45 } else { 0.3 })) / (if high < 1.0 { high } else { 1.0 })
+    c = b / (2.0 * PI) * atan2(1.0, sqrt(max(a * a - 1.0, 0.0)))
+  }
+  else if first == "steps" { kind = STEPS; side = IN; a = max(given[0] or 1.0, 1.0) }
+  push(s.curve, Curve { kind: kind, way: side, a: a, b: b, c: c, d: d }); let n = len(s.curve) - 1; keep(s.curves, name, n); n
+}
+
+# How far it has come after the part t of its time
+fn bend(s: Stage, n: int, t: float) -> float {
+  if t <= 0.0 { return 0.0 }
+  if t >= 1.0 { return 1.0 }
+  if let c = s.curve[n] {
+    let k = c.kind
+    if k == NONE { return t }
+    if c.way == OUT { return 1.0 - inward(k, c.a, c.b, c.c, c.d, 1.0 - t) }
+    if c.way == IN { return inward(k, c.a, c.b, c.c, c.d, t) }
+    return if t < 0.5 { inward(k, c.a, c.b, c.c, c.d, 2.0 * t) / 2.0 } else { 1.0 - inward(k, c.a, c.b, c.c, c.d, 2.0 - 2.0 * t) / 2.0 }
+  }
+  t
+}
+fn inward(k: int, a: float, b: float, c: float, d: float, t: float) -> float {
+  if k == POWER { let q = t * t; return if a == 2.0 { q } else if a == 3.0 { q * t } else if a == 4.0 { q * q } else if a == 5.0 { q * q * t } else { pow(t, a) } }
+  if k == SINE { return 1.0 - cos(t * PI / 2.0) }
+  if k == EXPO { return (pow(2.0, 10.0 * t) - 1.0) / 1023.0 }
+  if k == CIRC { return 1.0 - sqrt(max(1.0 - t * t, 0.0)) }
+  if k == BACKS { return t * t * ((a + 1.0) * t - a) }
+  if k == ELASTIC { let q = 1.0 - t; return 0.0 - a * pow(2.0, 0.0 - 10.0 * q) * sin((q - c) * 2.0 * PI / b) }
+  if k == BOUNCE { return 1.0 - bounced(1.0 - t) }
+  if k == STEPS { return float(floor(t * (a + 1.0))) / a }      # (it stands still at both ends as well)
+  if k == BEZIER { return bezier(a, b, c, d, t) }
+  t
+}
+fn bounced(t: float) -> float {
+  let n = 7.5625; let d = 2.75
+  if t < 1.0 / d { return n * t * t }
+  if t < 2.0 / d { let q = t - 1.5 / d; return n * q * q + 0.75 }
+  if t < 2.5 / d { let q = t - 2.25 / d; return n * q * q + 0.9375 }
+  let q = t - 2.625 / d; n * q * q + 0.984375
+}
+# The curve of a style sheet's cubic-bezier(a, b, c, d): how high it is at x
+fn bezier(a: float, b: float, c: float, d: float, x: float) -> float {
+  var low = 0.0; var high = 1.0; var t = x
+  for i in 0..60 {
+    let u = 1.0 - t; let at = 3.0 * u * u * t * a + 3.0 * u * t * t * c + t * t * t
+    if abs(at - x) < 0.000000001 { break }
+    if at < x { low = t } else { high = t }
+    let steep = 3.0 * u * u * a + 6.0 * u * t * (c - a) + 3.0 * t * t * (1.0 - c); let next = if abs(steep) > 0.000001 { t - (at - x) / steep } else { 0.0 - 1.0 }
+    t = if next > low && next < high { next } else { (low + high) / 2.0 }
+  }
+  let u = 1.0 - t; 3.0 * u * u * t * b + 3.0 * u * t * t * d + t * t * t
+}
+
+# ---- making lines ----
+
+# Which place the line has, or 0 if it's gone
+fn on(l: Line) -> int { if (if let x = l.s.span[l.n] { x.id } else { 0 }) == l.id { l.n } else { 0 } }
+
+# Something with numbers of its own that isn't on the page: gsap.thing(g, "ball") can be moved as "$ball".
+fn thing(l: Line, name: str) -> str { let k = "$" + name; let e = named(l.s, k); k }
+fn named(s: Stage, name: str) -> int {
+  let there = look(s.names, name); if there > 0 { return there }
+  let e = len(s.row); push(s.row, 0); push(s.uses, 0); push(s.dirty, 0); push(s.changed, 0); push(s.cells, 0); push(s.called, name); keep(s.names, name, e)
+  let r = row_of(s, e); e
+}
+# Where the numbers of thing e begin. Everything starts out where it stands, as large as it is, and can be seen.
+fn row_of(s: Stage, e: int) -> int {
+  let r = s.row[e] or 0; if r != 0 { return r }
+  let num = s.num; let row = s.row; let n = len(num); for i in 0..ACROSS { push(num, if i == 8 || i == 9 || i == OPACITY { 1.0 } else { 0.0 }); push(s.owner, 0) }
+  try { row[e] = n } else { }; n
+}
+fn found(s: Stage, what: str) -> [int] {
+  let all: [int] = []; for w in split(what, ",") { let e = look(s.names, trim(w)); if e > 0 { push(all, e) } }; all
+}
+
+# A movement to what `how` says, from wherever the things are when it begins
+fn to(l: Line, what: str, how: str) -> Line { moves(l, what, how, false) }
+# A movement from what `how` says to where the things are now
+fn from(l: Line, what: str, how: str) -> Line { moves(l, what, how, true) }
+# At once, when its time has come
+fn set(l: Line, what: str, how: str) -> Line { moves(l, what, how + (if has_in(how, ";") { ";" } else { "," }) + "duration: 0", false) }
+
+# Another line of time, for movements that belong together. What `how` says about durations, curves and staggers is meant for
+# all movements on it that say nothing else.
+fn timeline(l: Line, how: str) -> Line {
+  let s = l.s; let up = on(l); let p = plan_of(s, how); let n = new_line(s, up, TIMES, p); place_it(s, n, up, p); line_of(s, n)
+}
+fn line_of(s: Stage, n: int) -> Line { Line { s: s, n: n, id: if let x = s.span[n] { x.id } else { 0 } } }
+fn defaults(l: Line, how: str) { let n = on(l); let s = l.s; let span = s.span; let p = plan_of(s, how); try { span[n].plan = p } else { } }
+
+fn new_line(s: Stage, up: int, kind: int, p: int) -> int {
+  let id = get_(s, LATEST) + 1; set_(s, LATEST, id); let n = len(s.span)
+  if let q = s.plan[p] {
+    push(s.span, Span { id: id, up: up, top: if up > 1 { if let u = s.span[up] { u.top } else { id } } else { id }, next: 0, before: 0, first: 0, last: 0, kind: kind, bits: if q.yoyo { YOYO } else { 0 }, plan: p, curve: 0, from: 0, to: 0,
+      many: q.many, begin: 0.0, once: 0.0, rest: q.rest, long: 0.0, mark: 0.0, at: if q.paused { 0.0 - 1.0 } else { 0.0 }, rate: if q.paused { 0.0 } else { q.speed }, speed: q.speed })
+    push(s.shown, 0.0 - 1.0); push(s.inner, 0.0 - 1.0); push(s.ended, 0 - 1)
+  }
+  n
+}
+
+fn moves(l: Line, what: str, how: str, from: bool) -> Line {
+  let s = l.s; let up = on(l); let p = plan_of(s, how); let n = new_line(s, up, MOVES, p); let all = found(s, what); let many = len(all)
+  let span = s.span; let first = len(s.who); var most = 0.0; let long = long_of(s, p, up); let spread = spread_of(s, p, up)
+  if let q = s.plan[p] { if let w = s.plan[spread] {
+    let order = if w.side == SHUFFLED { shuffled(s, many) } else { [] }; let far = farthest(w, many)
+    for i in 0..many {
+      let e = all[i] or 0; let d = if w.side == SHUFFLED { float(order[i] or 0) } else { away(w, i, many) }
+      let wait = if w.spread == ALONE || far == 0.0 { 0.0 } else { d / far * w.gap * (if w.spread == EACH { float(many - 1) } else { 1.0 }) }
+      push(s.who, e); push(s.wait, wait); push(s.state, NEW); most = max(most, wait)
+      for k in q.first..q.last { push(s.slot, 0); push(s.base, 0.0); push(s.goal, 0.0) }
+      push(s.track, len(s.slot)); let r = row_of(s, e)
+    }
+    let even = most == 0.0; let bits = (if q.yoyo { YOYO } else { 0 }) | (if from { FROM } else { 0 }) | (if even { EVEN } else { 0 })
+    let curve = curve_for(s, p, up); let once = most + long
+    try { span[n].from = first } else { }; try { span[n].to = first + many } else { }; try { span[n].bits = bits } else { }; try { span[n].curve = curve } else { }; try { span[n].once = once } else { }; try { span[n].long = long } else { }
+    place_it(s, n, up, p)
+    if from || q.begins { push(s.prime, n) }
+  } }
+  line_of(s, n)
+}
+# What wasn't said about a movement is as the lines around it say.
+fn long_of(s: Stage, p: int, up: int) -> float {
+  if let q = s.plan[p] { if q.long >= 0.0 { return q.long } }
+  var u = up; while u != 0 { if let x = s.span[u] { if let q = s.plan[x.plan] { if q.long >= 0.0 { return q.long } }; u = x.up } else { u = 0 } }
+  0.5
+}
+fn curve_for(s: Stage, p: int, up: int) -> int {
+  if let q = s.plan[p] { if q.curve >= 0 { return q.curve } }
+  var u = up; while u != 0 { if let x = s.span[u] { if let q = s.plan[x.plan] { if q.curve >= 0 { return q.curve } }; u = x.up } else { u = 0 } }
+  0
+}
+fn spread_of(s: Stage, p: int, up: int) -> int {
+  if let q = s.plan[p] { if q.spread != ALONE { return p } }
+  var u = up; while u != 0 { if let x = s.span[u] { if let q = s.plan[x.plan] { if q.spread != ALONE { return x.plan } }; u = x.up } else { u = 0 } }
+  p
+}
+
+# How many steps after the first one number i of them begins
+fn away(w: Plan, i: int, many: int) -> float {
+  let middle = float(many - 1) / 2.0; let d = abs(float(i) - middle)
+  if w.side == START { float(i) } else if w.side == END { float(many - 1 - i) } else if w.side == CENTER { d - (if many % 2 == 0 { 0.5 } else { 0.0 }) } else if w.side == EDGES { middle - d }
+  else { abs(float(i - min(w.side - 10, max(many - 1, 0)))) }
+}
+fn farthest(w: Plan, many: int) -> float {
+  if w.side == START || w.side == END || w.side == SHUFFLED { return float(max(many - 1, 0)) }
+  var most = 0.0; for i in 0..many { most = max(most, away(w, i, many)) }; most
+}
+fn shuffled(s: Stage, many: int) -> [int] {
+  let all = array(many, 0); for i in 0..many { try { all[i] = i } else { } }
+  var i = many - 1; while i > 0 { let j = floor(chance(s) * float(i + 1)); let a = all[i] or 0; let b = all[j] or 0; try { all[i] = b; all[j] = a } else { }; i -= 1 }
+  all
+}
+
+# Puts line n where its plan says on the line `up`.
+fn place_it(s: Stage, n: int, up: int, p: int) {
+  let span = s.span; if let x = span[n] { if let q = s.plan[p] {
+    let begin = even_time(max(spot(s, up, q.at, whole_of(x) / x.speed) + q.delay, 0.0))
+    try { span[n].begin = begin } else { }; try { span[n].mark = begin } else { }
+    link(s, n)
+  } }
+}
+# Where that is: "1.5", "+=1", "-=25%", "<", "<0.2", ">-0.1", "intro", "intro+=1". long: how long the new one takes
+fn spot(s: Stage, up: int, words: str, long: float) -> float {
+  let end = if up == 1 { s.clock[0] or 0.0 } else if let u = s.span[up] { u.once } else { 0.0 }
+  if words == "" { return end }
+  let c = words[0] or ""
+  if c == "<" || c == ">" {
+    let b = recent(s, up); if b == 0 { return amount(after(words, 1), 0.0, long) }
+    if let x = s.span[b] { let all = whole_of(x) / x.speed; let there = if c == "<" { x.begin } else { x.begin + all }; return there + amount(after(words, 1), all, long) }
+  }
+  if starts_with(words, "+=") || starts_with(words, "-=") { return end + amount(words, long, long) }
+  if let t = to_float(words) { return t }
+  let i = find(words, "+=") or find(words, "-=") or len(words); let key = str(up) + "/" + trim(slice(words, 0, i) or "")
+  let k = look(s.labels, key); if k >= 0 { return (s.times[k] or 0.0) + amount(after(words, i), long, long) }
+  named_time(s, key, end); end + amount(after(words, i), long, long)
+}
+# "+=0.5", "-0.5", "25%" (of `there`), "+=25%" (of `long`)
+fn amount(words: str, there: float, long: float) -> float {
+  if words == "" { return 0.0 }
+  let less = starts_with(words, "-="); let more = starts_with(words, "+=") || less; let v = trim(if more { after(words, 2) } else { words })
+  let x = if ends_with(v, "%") { (to_float(slice(v, 0, len(v) - 1) or "") or 0.0) / 100.0 * (if more { long } else { there }) } else { to_float(v) or 0.0 }
+  if less { 0.0 - x } else { x }
+}
+# The one that was put on it last
+fn recent(s: Stage, up: int) -> int {
+  var best = 0; var id = 0; var c = if let u = s.span[up] { u.last } else { 0 }
+  while c != 0 { if let x = s.span[c] { if x.id > id { id = x.id; best = c }; c = x.before } else { c = 0 } }
+  best
+}
+# A name for a time on a line: gsap.label(t, "intro") for its end as it is now, gsap.label(t, "intro, at: 2") for any other
+fn label(l: Line, name: str) {
+  let s = l.s; let up = on(l); let parts = split(name, ","); var place = ""
+  for i in 1..len(parts) { let w = parts[i] or ""; let k = find(w, ":") or 0 - 1; if k > 0 && trim(slice(w, 0, k) or "") == "at" { place = trim(after(w, k + 1)) } }
+  named_time(s, str(up) + "/" + trim(parts[0] or ""), spot(s, up, place, 0.0))
+}
+fn named_time(s: Stage, key: str, t: float) {
+  let times = s.times; let k = look(s.labels, key); if k >= 0 { try { times[k] = t } else { } } else { push(times, t); keep(s.labels, key, len(times) - 1) }
+}
+
+# Into the row of those on the same line, by when they begin
+fn link(s: Stage, n: int) {
+  let span = s.span
+  if let x = span[n] {
+    if x.bits & LINKED != 0 || x.up == 0 { return }
+    var b = if let u = span[x.up] { u.last } else { 0 }
+    while b != 0 { if let y = span[b] { if y.begin <= x.begin { break }; b = y.before } else { b = 0 } }
+    let a = if b != 0 { if let y = span[b] { y.next } else { 0 } } else if let u = span[x.up] { u.first } else { 0 }
+    let bits = x.bits | LINKED; let up = x.up
+    try { span[n].before = b } else { }; try { span[n].next = a } else { }; try { span[n].bits = bits } else { }
+    if b != 0 { try { span[b].next = n } else { } } else { try { span[up].first = n } else { } }
+    if a != 0 { try { span[a].before = n } else { } } else { try { span[up].last = n } else { } }
+    if up != 1 { grown(s, up) }
+  }
+}
+fn unlink(s: Stage, n: int) {
+  let span = s.span
+  if let x = span[n] {
+    if x.bits & LINKED == 0 { return }
+    let a = x.next; let b = x.before; let up = x.up; let bits = x.bits - LINKED
+    try { span[n].bits = bits } else { }; try { span[n].next = 0 } else { }; try { span[n].before = 0 } else { }
+    if b != 0 { try { span[b].next = a } else { } } else { try { span[up].first = a } else { } }
+    if a != 0 { try { span[a].before = b } else { } } else { try { span[up].last = b } else { } }
+  }
+}
+# A line is as long as what's on it, and so is the one that it's on itself.
+fn grown(s: Stage, n: int) {
+  let span = s.span; var end = 0.0; var c = if let u = span[n] { u.first } else { 0 }
+  while c != 0 { if let x = span[c] { end = max(end, x.begin + whole_of(x) / x.speed); c = x.next } else { c = 0 } }
+  end = even_time(end)
+  if let u = span[n] {
+    if u.once == end { return }
+    let up = u.up; let whole = whole_of(u); let off = u.bits & LINKED == 0
+    try { span[n].once = end } else { }
+    if off { if (s.shown[n] or 0.0) >= whole { anchor(s, n, whole, u.speed) } } else if up > 1 { grown(s, up) }
+  }
+}
+
+# ---- playing, pausing, turning round ----
+
+# From now on, its own time is `own`, and goes on at `rate`.
+fn anchor(s: Stage, n: int, own: float, rate: float) {
+  let span = s.span
+  if let x = span[n] {
+    let t = if x.up == 1 { s.clock[0] or 0.0 } else { max(s.inner[x.up] or 0.0, 0.0) }
+    try { span[n].mark = t } else { }; try { span[n].at = own } else { }; try { span[n].rate = rate } else { }
+    link(s, n)
+  }
+}
+# Its own time as it is now, between 0 and its length
+fn own_time(s: Stage, n: int) -> float {
+  if let x = s.span[n] {
+    let t = if x.up == 1 { s.clock[0] or 0.0 } else { max(s.inner[x.up] or 0.0, 0.0) }
+    let own = x.at + (t - x.mark) * x.rate; let whole = whole_of(x); return if own <= 0.0 { 0.0 } else if own < whole { own } else { whole }
+  }
+  0.0
+}
+fn turn_to(l: Line, back: bool, go: bool) {
+  let s = l.s; let n = on(l); if n < 2 { return }
+  let span = s.span; if let x = span[n] {
+    let bits = if back { x.bits | BACK } else { x.bits - (x.bits & BACK) }; try { span[n].bits = bits } else { }
+    # (one that hasn't begun still waits for its beginning)
+    let t = if x.up == 1 { s.clock[0] or 0.0 } else { max(s.inner[x.up] or 0.0, 0.0) }; let own = x.at + (t - x.mark) * x.rate
+    anchor(s, n, if own <= 0.0 && !back && x.bits & BACK == 0 && (s.shown[n] or 0.0) < 0.0 { min(own, 0.0 - 0.0000001) } else { own_time(s, n) }, if !go { 0.0 } else if back { 0.0 - x.speed } else { x.speed }); again(s, n)
+  }
+}
+fn play(l: Line) { turn_to(l, false, true) }
+fn pause(l: Line) { let back = if let x = l.s.span[on(l)] { x.bits & BACK != 0 } else { false }; turn_to(l, back, false) }
+fn reverse(l: Line) { turn_to(l, true, true) }
+fn restart(l: Line) {
+  let n = on(l); let span = l.s.span; if n > 1 { anchor(l.s, n, 0.0, 1.0); turn_to(l, false, true); if let x = span[n] { let bits = x.bits | ANEW; try { span[n].bits = bits } else { } } }
+}
+# To the time t, counted from its beginning (with all its repeats)
+fn seek(l: Line, t: float) { let n = on(l); if n > 1 { if let x = l.s.span[n] { anchor(l.s, n, even_time(max(t, 0.0)), x.rate); again(l.s, n) } } }
+fn speed(l: Line, x: float) {
+  let s = l.s; let n = on(l); if n < 2 || x <= 0.0 { return }
+  let span = s.span; let own = own_time(s, n); try { span[n].speed = x } else { }
+  if let y = span[n] { anchor(s, n, own, if y.rate == 0.0 { 0.0 } else if y.rate < 0.0 { 0.0 - x } else { x }); if y.up > 1 { grown(s, y.up) } }
+}
+fn kill(l: Line) { let n = on(l); if n > 1 { let span = l.s.span; unlink(l.s, n); try { span[n].id = 0 } else { } } }
+fn length(l: Line) -> float { if let x = l.s.span[on(l)] { whole_of(x) } else { 0.0 } }
+fn now(l: Line) -> float { own_time(l.s, on(l)) }
+fn progress(l: Line) -> float { let all = length(l); if all > 0.0 { now(l) / all } else { 1.0 } }
+fn running(l: Line) -> bool { if let x = l.s.span[on(l)] { x.rate != 0.0 && x.bits & LINKED != 0 } else { false } }
+# Did it come to its end (or, going backwards, to its beginning) right before this turn?
+fn over(l: Line) -> bool { (l.s.ended[on(l)] or 0) == get_(l.s, STEP) }
+# One of the numbers of a thing as it is now
+fn get(l: Line, what: str, name: str) -> float {
+  let s = l.s; let i = place_of(name); let e = found(s, what)[0] or 0; if i >= 0 && e != 0 { s.num[(s.row[e] or 0) + i] or 0.0 } else { 0.0 }
+}
+# What the program starts anew takes its numbers back from whoever has them now.
+fn again(s: Stage, n: int) {
+  let span = s.span
+  if let x = span[n] {
+    if x.kind == MOVES { let bits = x.bits | CLAIMS; try { span[n].bits = bits } else { } }
+    var c = x.first; while c != 0 { again(s, c); c = if let y = span[c] { y.next } else { 0 } }
+  }
+}
+
+# ---- one step ----
+
+# The time goes on by dt seconds. After a long break (the page was hidden), only a little: nothing is to jump.
+fn step(l: Line, dt: float) {
+  let s = l.s; let clock = s.clock; let dirty = s.dirty; let changed = s.changed; let span = s.span
+  for i in 0..get_(s, MANY) { let e = changed[i] or 0; try { dirty[e] = 0 } else { } }
+  set_(s, MANY, 0); set_(s, STEP, get_(s, STEP) + 1); set_(s, NEWS, 0); set_(s, AWAKE, 0)
+  let t = (clock[0] or 0.0) + (if dt > 0.5 { 0.033 } else { max(dt, 0.0) }); try { clock[0] = t } else { }
+  while len(s.prime) > 0 { let n = pop_first(s.prime); foreseen(s, n) }
+  var c = if let g = span[1] { g.first } else { 0 }; let inner = s.inner; try { inner[1] = t } else { }
+  while c != 0 { if let x = span[c] {
+    let own = own_at(x, t); show(s, c, own)
+    if x.rate > 0.0 && own >= whole_of(x) || x.rate < 0.0 && own <= 0.0 { unlink(s, c) } else if x.rate != 0.0 { set_(s, AWAKE, 1) }
+    c = x.next
+  } else { c = 0 } }
+}
+# The own time of x at the time t of the line that it's on. One that has gone all the way back is as it was before it began.
+fn own_at(x: Span, t: float) -> float { let own = x.at + (t - x.mark) * x.rate; if own <= 0.0 && (x.rate < 0.0 || x.rate == 0.0 && x.bits & BACK != 0) { 0.0 - 1.0 } else { own } }
+fn pop_first(l: [int]) -> int { let n = l[0] or 0; for i in 1..len(l) { let x = l[i] or 0; try { l[i - 1] = x } else { } }; let gone = pop(l) or 0; n }
+
+# Where round t of a line is, and what time it is in there: at the very end of a round, that's still the one that ends
+struct Place { round: int, at: float }
+fn place(x: Span, t: float) -> Place {
+  let all = x.once + x.rest; if x.many == 0 || all <= 0.0 { return Place { round: 0, at: if t < x.once { t } else { x.once } } }
+  let q = even_time(t / all); var k = floor(q); if float(k) == q && k > 0 { k -= 1 }
+  if x.many > 0 && k > x.many { k = x.many }
+  var a = even_time(t - float(k) * all); if a > x.once { a = x.once }; if a < 0.0 { a = 0.0 }
+  Place { round: k, at: if x.bits & YOYO != 0 && k % 2 == 1 { x.once - a } else { a } }
+}
+
+# Shows line n as it is at its own time `total`: below 0, it hasn't begun.
+fn show(s: Stage, n: int, total: float) {
+  let shown = s.shown; let span = s.span; let ended = s.ended
+  if let x = span[n] {
+    let was = shown[n] or 0.0; if total < 0.0 && was < 0.0 { return }
+    let whole = whole_of(x); let t = if total <= 0.0 { 0.0 } else if total < whole { even_time(total) } else { whole }
+    let anew = x.bits & ANEW != 0
+    if x.bits & (STALE | ANEW) != 0 { let bits = x.bits - (x.bits & (STALE | ANEW)); try { span[n].bits = bits } else { } } else if t == was && total >= 0.0 { return }
+    try { shown[n] = if total < 0.0 { 0.0 - 1.0 } else { t } } else { }
+    if x.kind == MOVES { move(s, n, x, t, total < 0.0) } else { rounds(s, n, x, t, was, total < 0.0) }
+    if t == whole && (was < whole || anew) || t == 0.0 && was > 0.0 && x.rate < 0.0 { let k = get_(s, STEP); try { ended[n] = k } else { }; set_(s, NEWS, 1) }
+  }
+}
+# A line with others on it. When it goes from one round into another, the first one is finished, and the other one begun.
+fn rounds(s: Stage, n: int, x: Span, t: float, was: float, before: bool) {
+  if before { inside(s, n, 0.0 - 1.0); return }
+  let now = place(x, t)
+  if x.many != 0 {
+    let old = place(x, max(was, 0.0)); let yoyo = x.bits & YOYO != 0; let odd = yoyo && old.round % 2 == 1; let odd_now = yoyo && now.round % 2 == 1
+    if now.round > old.round { inside(s, n, if odd { 0.0 } else { x.once }); inside(s, n, if odd_now { x.once } else { 0.0 }) }
+    if now.round < old.round { inside(s, n, if odd { x.once } else { 0.0 }); inside(s, n, if odd_now { 0.0 } else { x.once }) }
+  }
+  inside(s, n, now.at)
+}
+# All that's on line n at its time t: in their order, or in the opposite one when it goes back
+fn inside(s: Stage, n: int, t: float) {
+  let inner = s.inner; let span = s.span; let back = t < (inner[n] or 0.0); try { inner[n] = t } else { }
+  if let u = span[n] {
+    var c = if back { u.last } else { u.first }
+    while c != 0 { if let x = span[c] { show(s, c, own_at(x, t)); c = if back { x.before } else { x.next } } else { c = 0 } }
+  }
+}
+
+# A movement at the time t. before: as it was before it began
+fn move(s: Stage, n: int, x: Span, t: float, before: bool) {
+  let span = s.span; let state = s.state; let inner = s.inner; let now = place(x, t); let touches = if let p = s.plan[x.plan] { p.touches } else { 0 }
+  if x.bits & CLAIMS != 0 { claim(s, n, x) }
+  let was_at = inner[n] or 0.0; if was_at == now.at && !before && x.bits & (CLAIMS | STALE) == 0 { return }      # (it rests between two rounds)
+  try { inner[n] = if before { 0.0 - 1.0 } else { now.at } } else { }
+  if x.bits & EVEN != 0 {
+    let r = if before { 0.0 } else if x.long > 0.0 { bend(s, x.curve, now.at / x.long) } else { 1.0 }
+    if x.bits & UNDERWAY == 0 { for k in x.from..x.to { begin(s, x, k) } }
+    let bits = (x.bits | UNDERWAY | STALE | CLAIMS) - (if before { UNDERWAY | STALE | CLAIMS } else { STALE | CLAIMS }); try { span[n].bits = bits } else { }
+    carry(s, s.track[x.from] or 0, s.track[x.to] or 0, x.top, r)
+    for k in x.from..x.to { touch(s, s.who[k] or 0, touches) }
+    return
+  }
+  for k in x.from..x.to {
+    let a = even_time(now.at - (s.wait[k] or 0.0)); var was = state[k] or 0
+    if was == NEW && a <= 0.0 && t > (s.wait[k] or 0.0) { begin(s, x, k); was = WAITS; try { state[k] = WAITS } else { } }      # (it has come and gone already, in an earlier round)
+    if before || a <= 0.0 && x.long > 0.0 || a < 0.0 {
+      if was >= GOING { carry(s, s.track[k] or 0, s.track[k + 1] or 0, x.top, 0.0); touch(s, s.who[k] or 0, touches) }
+      if was > READY { try { state[k] = if before { READY } else { WAITS } } else { } }
+    } else if a < x.long || was != OVER {
+      if was < WAITS { begin(s, x, k) }
+      let r = if x.long > 0.0 { bend(s, x.curve, a / x.long) } else { 1.0 }
+      carry(s, s.track[k] or 0, s.track[k + 1] or 0, x.top, r); touch(s, s.who[k] or 0, touches); try { state[k] = if a >= x.long { OVER } else { GOING } } else { }
+    }
+  }
+}
+# Those whose numbers another line has now get them back, and are shown again. All others stay as they are.
+fn claim(s: Stage, n: int, x: Span) {
+  let state = s.state; let span = s.span; let owner = s.owner; var all = true
+  for k in x.from..x.to {
+    var lost = false; if (state[k] or 0) > READY { for i in (s.track[k] or 0)..(s.track[k + 1] or 0) { if (owner[s.slot[i] or 0] or 0) != x.top { lost = true } } }
+    if lost { begin(s, x, k); all = false }
+  }
+  let bits = x.bits - (x.bits & CLAIMS); try { span[n].bits = bits } else { }
+}
+# The numbers in the tracks i to j, as far as r (0 to 1) from their beginning to their end. Only those that line `top` still has
+fn carry(s: Stage, i: int, j: int, top: int, r: float) {
+  let num = s.num; let owner = s.owner; let slot = s.slot; let base = s.base; let goal = s.goal
+  for k in i..j {
+    let q = slot[k] or 0
+    if (owner[q] or 0) == top { let a = base[k] or 0.0; let b = goal[k] or 0.0; try { num[q] = if r == 1.0 { b } else { a + (b - a) * r } } else { } }
+  }
+}
+fn touch(s: Stage, e: int, what: int) {
+  let dirty = s.dirty; let changed = s.changed; let now = s.now; let d = dirty[e] or 0
+  if d == 0 && what != 0 { let k = now[MANY] or 0; try { changed[k] = e } else { }; try { now[MANY] = k + 1 } else { } }
+  if d | what != d { try { dirty[e] = d | what } else { } }
+}
+
+# Number k begins to move: where it begins is where it is now, unless the program said something else. From now on, its numbers
+# belong to the line that it's on.
+fn begin(s: Stage, x: Span, k: int) {
+  let state = s.state; let slot = s.slot; let base = s.base; let goal = s.goal; let owner = s.owner; let uses = s.uses; let e = s.who[k] or 0; let r = row_of(s, e); let i = s.track[k] or 0; let known = (state[k] or 0) != NEW
+  if let p = s.plan[x.plan] {
+    var j = i
+    for w in p.first..p.last { if let y = s.want[w] {
+      let q = r + y.which
+      if !known {
+        let now = s.num[q] or 0.0; let there = goal_of(s, y, now); let from = x.bits & FROM != 0; let a = if from { there } else if y.begins { to_float(y.first) or 0.0 } else { now }; let b = if from { now } else { there }
+        try { slot[j] = q; base[j] = a; goal[j] = b } else { }; let u = (uses[e] or 0) | use_of(y.which); try { uses[e] = u } else { }
+      }
+      try { owner[q] = x.top } else { }; j += 1
+    } }
+  }
+  try { state[k] = GOING } else { }
+}
+fn goal_of(s: Stage, w: Want, now: float) -> float {
+  if w.sort == GOAL { w.a } else if w.sort == MORE { now + w.a } else if w.sort == FACTOR { now * w.a }
+  else if w.sort == ANY { let v = w.a + (w.b - w.a) * chance(s); if w.c > 0.0 { w.a + float(floor((v - w.a) / w.c + 0.5)) * w.c } else { v } }
+  else { let all = inside_of(w.goal); all[floor(chance(s) * float(len(all)))] or 0.0 }
+}
+# Where movement n begins can be seen before it does.
+fn foreseen(s: Stage, n: int) {
+  let state = s.state
+  if let x = s.span[n] { if let p = s.plan[x.plan] {
+    for k in x.from..x.to { if (state[k] or 0) == NEW { begin(s, x, k); carry(s, s.track[k] or 0, s.track[k + 1] or 0, x.top, 0.0); touch(s, s.who[k] or 0, p.touches); try { state[k] = READY } else { } } }
+  } }
+}
