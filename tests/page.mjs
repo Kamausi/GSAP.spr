@@ -66,14 +66,22 @@ for (let k = 0; k < +count; k++) {
   const all = Array.from({ length: 1 + rnd(3) }, movement), bad = [];
   // (at the end of a "from" that turns or moves something, GSAP puts all of its transform back to how it was when the "from" was made, also what others have moved since)
   const turns = (m) => Object.keys(m.end).filter((p) => /^(?:x|y|z|rot|sc|sk)/.test(p)); if (all.filter((m) => turns(m).length).length > 1) for (const m of all) if (m.kind === 'from') { for (const p of turns(m)) delete m.end[p]; if (!Object.keys(m.end).length) m.end.opacity = 0.3; }
- 
+  // (gone back to before a movement began, GSAP leaves the letters as they were at its beginning. Here, they follow what's around them again: so only one movement a round is about
+  // their size, and if two are about their colour, that's only compared as long as the time goes on)
+  for (const p of ['fontSize', 'letterSpacing']) for (const m of all.filter((m) => p in m.end).slice(1)) { delete m.end[p]; if (!Object.keys(m.end).length) m.end.opacity = 0.3; }
+  const colours = all.filter((m) => 'color' in m.end).length > 1; let latest = 0;
+  // (it's the same with sizes that depend on something else: how tall a list is, when what's in it changes)
+  const sizes = all.filter((m) => ['width', 'height', 'padding', 'fontSize', 'letterSpacing', 'marginLeft'].some((p) => p in m.end)).length, depends = (p) => /^(?:width|height|transform|left|marginLeft)$|Radius/.test(p);
+  // (from pixels to percent of its own size: GSAP turns the pixels into percent first. Here, as in a style sheet, the ones go while the others come. That's the same unless its size changes meanwhile)
+  const parts = sizes && all.some((m) => /%$/.test(m.end.x) || /%$/.test(m.end.y)), moves = all.filter((m) => 'x' in m.end || 'y' in m.end).length > 1;
   const mine = await A.evaluate((all) => { const s = gsapSprout, { fns } = s.program; fns.line_(s.app, 'paused: true'); const many = all.map((m) => fns.do_(s.app, m.kind === 'to' ? 0 : m.kind === 'from' ? 1 : 2, m.who, m.how)); s.go(0); return { many, length: fns.length_(s.app) }; }, all.map((m) => ({ ...m, how: words({ ...m.end, ...m.vars }) })));
   const other = await B.evaluate((all) => { window.tl = gsap.timeline({ paused: true }); for (const m of all) tl[m.kind](m.who, { ...m.end, ...m.vars, autoRound: false }); return { many: all.map((m) => document.querySelectorAll(m.who).length), length: tl.duration() }; }, all);
   checks++; if (JSON.stringify(mine.many) !== JSON.stringify(other.many)) bad.push(`it finds ${mine.many}, and should find ${other.many}`); if (Math.abs(mine.length - other.length) > 1e-6) bad.push(`it takes ${mine.length}, and should take ${other.length}`);
   for (let i = 0; i < 7 && !bad.length; i++) {
     const t = i ? (often(20) ? other.length : rnd(1001) / 1000 * other.length) : 0.001;
     const [a, b] = await Promise.all([A.evaluate(([t]) => { const s = gsapSprout; s.program.fns.seek_(s.app, t); s.go(0); }, [t]).then(() => A.evaluate(look)), B.evaluate((t) => { tl.time(t); }, t).then(() => B.evaluate(look))]);
-    a.forEach((x, n) => { for (const p in x) { checks++; const near = /Radius/.test(p) && (parseFloat(b[n][p]) > 1000 || Math.abs(corner(x[p], parseFloat(x.width)) - corner(b[n][p], parseFloat(x.width))) < 1);      // (from percent to em, GSAP comes to 60,000 pixels)
+    const before = t < latest; latest = Math.max(t, latest);
+    a.forEach((x, n) => { for (const p in x) { if (before && ((p === 'color' && colours) || (sizes > 1 && depends(p)))) continue; if (p === 'transform' && parts && (moves || /turned/.test(x.who))) continue; checks++; const near = /Radius/.test(p) && (parseFloat(b[n][p]) > 1000 || Math.abs(corner(x[p], parseFloat(x.width)) - corner(b[n][p], parseFloat(x.width))) < 1);      // (from percent to em, GSAP comes to 60,000 pixels)
  if (!near && !same(p, x[p], b[n][p]) && bad.length < 5) bad.push(`at ${t.toFixed(3)} (step ${i}): ${x.who} has ${p} ${x[p]}, and should have ${b[n][p]}`); } });
   }
   if (bad.length) { wrong++; if (wrong < +(process.env.SHOW || 6)) console.log(`WRONG (ONE=${k}): ${bad.join('\n   ')}\n  ${all.map((m) => `${m.kind} "${m.who}" { ${words({ ...m.end, ...m.vars })} }`).join('\n  ')}`); }

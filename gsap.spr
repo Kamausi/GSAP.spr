@@ -28,8 +28,9 @@ struct Span {
   top: int,               # the id of the one right on the page's line that it's on, or its own
   next: int,              # the ones after it and before it there, in the order in which they begin; 0: none
   before: int,
-  first: int,             # the first and the last one on it
+  first: int,             # the first and the last one on it,
   last: int,
+  newest: int,            # and the one that was put there last
   kind: int,              # TIMES: others are on it; MOVES: it moves things
   bits: int,
   plan: int,              # what the program said about it
@@ -133,7 +134,7 @@ let SHUFFLED = 4
 let ON = 0                # whose it is
 let NAME = 1              # which of `texts` it's called
 let NEXT = 2              # the next one of the same thing; 0: none
-let SHAPE = 3             # which of `texts` its shape is; 0: the page hasn't said yet what it is
+let SHAPE = 3             # which of `texts` its shape is; 0: the page hasn't said yet what it is; -1: it was asked
 let FIRST = 4             # where its numbers are in `extra`. Right before them stands how many have room there
 let COUNT = 5             # how many there are
 let OWNER = 6             # the line that has it (`top`)
@@ -183,8 +184,8 @@ struct Stage {
   stirred: [int],         # which cells have changed (`MANY_CELLS` of them)
   stirs: [int],           # for each cell, in which step it last has
   texts: Table,           # names, shapes and other words that the page has to know
-  asks: [int],            # what the page has to say before this step can go on: about which thing,
-  ask: [str],             # and for each of those which property, and the words that it's about ("": as it is now). Both "": where the thing is
+  asks: [int],            # what the page has to say before this step can go on, three for each: about which thing, which of `texts` the property is (0:
+  # where the thing stands), and which one the words are that it's about (0: as it is now)
   heard: Table,           # what it has said in this step about words: "thing/property/words" -> which of `texts` they come to
   prime: [int],           # lines whose beginning has to be seen at once
   names: Table,           # what things are called -> which one that is
@@ -243,28 +244,28 @@ let HIDES = 128           # `uses`: what can't be seen can't be clicked either (
 let FOREVER = 1000000000.0
 
 # Which number belongs to some words. What a page keeps has to be in lists, so this one is made of three.
-struct Table { spot: [int], words: [str], value: [int] }
+struct Table { spot: [int], words: [str], value: [int], hash: [int] }
 
 # ---- small helpers ----
 
-fn table() -> Table { Table { spot: array(16, 0), words: [""], value: [0] } }
+fn table() -> Table { Table { spot: array(16, 0), words: [""], value: [0], hash: [0] } }
 fn hash(s: str) -> int <pure> { var h = 7; for i in 0..len(s) { h = wrap_mul(h ^ (code(s[i]) or 0), 0x01000193) & 0x7fffffff }; h ^ (h >> 15) }
 # The number for the words s; -1: there's none
 fn look(t: Table, s: str) -> int { let k = entry(t, s); if k == 0 { 0 - 1 } else { t.value[k] or 0 } }
 # Which of `words` it is; 0: none
 fn entry(t: Table, s: str) -> int {
-  let mask = len(t.spot) - 1; var i = hash(s) & mask
-  while true { let k = t.spot[i] or 0; if k == 0 || (t.words[k] or "") == s { return k }; i = (i + 1) & mask }
+  let h = hash(s); let mask = len(t.spot) - 1; var i = h & mask
+  while true { let k = t.spot[i] or 0; if k == 0 || (t.hash[k] or 0) == h && (t.words[k] or "") == s { return k }; i = (i + 1) & mask }
   0
 }
 fn keep(t: Table, s: str, v: int) {
-  let spot = t.spot; push(t.words, s); push(t.value, v)
+  let spot = t.spot; let h = hash(s); push(t.words, s); push(t.value, v); push(t.hash, h)
   if len(t.words) * 2 > len(spot) {
     for i in 0..len(spot) { try { spot[i] = 0 } else { }; push(spot, 0) }
-    for k in 1..len(t.words) { settle(spot, t.words[k] or "", k) }
-  } else { settle(spot, s, len(t.words) - 1) }
+    for k in 1..len(t.words) { settle(spot, t.hash[k] or 0, k) }
+  } else { settle(spot, h, len(t.words) - 1) }
 }
-fn settle(spot: [int], s: str, k: int) { let mask = len(spot) - 1; var i = hash(s) & mask; while (spot[i] or 0) != 0 { i = (i + 1) & mask }; try { spot[i] = k } else { } }
+fn settle(spot: [int], h: int, k: int) { let mask = len(spot) - 1; var i = h & mask; while (spot[i] or 0) != 0 { i = (i + 1) & mask }; try { spot[i] = k } else { } }
 
 fn get_(s: Stage, i: int) -> int { s.now[i] or 0 }
 fn set_(s: Stage, i: int, v: int) { let now = s.now; try { now[i] = v } else { } }
@@ -277,11 +278,11 @@ fn chance(s: Stage) -> float { let x = (get_(s, SEED) * 48271) % 2147483647; set
 
 # The page's own line, on which everything else lies.
 fn stage() -> Line {
-  let none = Span { id: 0, up: 0, top: 0, next: 0, before: 0, first: 0, last: 0, kind: 0, bits: 0, plan: 0, curve: 0, from: 0, to: 0, many: 0, begin: 0.0, once: 0.0, rest: 0.0, long: 0.0, mark: 0.0, at: 0.0, rate: 0.0, speed: 1.0 }
+  let none = Span { id: 0, up: 0, top: 0, next: 0, before: 0, first: 0, last: 0, newest: 0, kind: 0, bits: 0, plan: 0, curve: 0, from: 0, to: 0, many: 0, begin: 0.0, once: 0.0, rest: 0.0, long: 0.0, mark: 0.0, at: 0.0, rate: 0.0, speed: 1.0 }
   let s = Stage {
     now: array(16, 0), clock: [0.0], span: [none, none], shown: [0.0, 0.0], inner: [0.0, 0.0], ended: [0, 0], plan: [], plans: table(), want: [], curve: [], curves: table(), labels: table(), times: [],
     who: [], wait: [], state: [], track: [0], slot: [], base: [], goal: [], extra: [], num: array(ACROSS, 0.0), home: array(ACROSS, 0.0), owner: array(ACROSS, 0),
-    row: [0], uses: [0], seen: [0], held: [0], dirty: [0], changed: [], cell: [0], cells: array(CELL, 0), ways: array(CELL, 0), stirred: [0], stirs: [0], texts: table(), asks: [], ask: [], heard: table(), prime: [], names: table(), page: no_page(),
+    row: [0], uses: [0], seen: [0], held: [0], dirty: [0], changed: [], cell: [0], cells: array(CELL, 0), ways: array(CELL, 0), stirred: [0], stirs: [0], texts: table(), asks: [], heard: table(), prime: [], names: table(), page: no_page(),
     facts: array(8, 0.0), said: []
   }
   let span = s.span; try { span[1].id = 1 } else { }; try { span[1].kind = TIMES } else { }; try { span[1].once = FOREVER } else { }; try { span[1].rate = 1.0 } else { }
@@ -351,18 +352,20 @@ fn colour() -> str { let m = char(MARK); "rgba(" + m + ", " + m + ", " + m + ", 
 
 # ---- what the program says about a line ----
 
-# Commas between brackets don't count: "x: random(1, 5), y: 3"
-fn pieces(s: str, by: str) -> [str] {
-  let raw = split(s, by); let all: [str] = []; var open = 0; var sofar = ""; var some = false
-  for p in raw {
-    if some { sofar = sofar + by + p }
-    # "text: 0 -> 1,250": three digits right after a comma belong to the number before it
-    else if len(all) > 0 && digit(at_(p, 0)) && digit(at_(p, 1)) && digit(at_(p, 2)) && !digit(at_(p, 3)) && digit(at_(sofar, len(sofar) - 1)) { sofar = sofar + by + p; let short = pop(all) or "" }
-    else { sofar = p }
-    open += len(split(p, "(")) - len(split(p, ")")); some = open > 0
-    if !some { push(all, sofar) }
+# Where a piece of w that begins at a ends. Commas between brackets don't count: "x: random(1, 5), y: 3"
+fn piece_end(w: str, a: int, by: int) -> int {
+  var i = a; var open = 0; let n = len(w)
+  while i < n {
+    let c = at_(w, i); if c == 40 { open += 1 } else if c == 41 { open -= 1 }
+      # "text: 0 -> 1,250": three digits right after a comma belong to the number before it
+      else if c == by && open <= 0 && !(by == 44 && i > a && digit(at_(w, i - 1)) && digit(at_(w, i + 1)) && digit(at_(w, i + 2)) && digit(at_(w, i + 3)) && !digit(at_(w, i + 4))) { break }
+    i += 1
   }
-  if some { push(all, sofar) }
+  i
+}
+fn pieces(w: str) -> [str] {
+  let all: [str] = []; var i = 0; let n = len(w)
+  while i < n { let a = skip(w, i); i = piece_end(w, a, 44); let b = back_to(w, a, i); if b > a { push(all, slice(w, a, b) or "") }; i += 1 }
   all
 }
 # What's between the brackets of "name(a, b)", as numbers
@@ -372,33 +375,58 @@ fn inside_of(s: str) -> [float] {
   all
 }
 
+# Where something begins after space, and where it ends before some
+fn skip(w: str, i: int) -> int { var j = i; while space(at_(w, j)) { j += 1 }; j }
+fn back_to(w: str, a: int, b: int) -> int { var j = b; while j > a && space(at_(w, j - 1)) { j -= 1 }; j }
+fn space(c: int) -> bool <pure> { c == 32 || c == 10 || c == 9 || c == 13 }
+fn is_word(w: str, a: int, b: int, word: str) -> bool { if b - a != len(word) { return false }; for i in 0..len(word) { if at_(w, a + i) != at_(word, i) { return false } }; true }
+# The number that's in w from a to b. unit: -1 if there's anything else
+fn plain(w: str, a: int, b: int) -> Amount {
+  let less = at_(w, a) == 45; var i = if less { a + 1 } else { a }; let from = i; var n = 0; var parts = 1.0; var point = false
+  while i < b && i - from < 15 { let c = at_(w, i); if digit(c) { n = n * 10 + c - 48; if point { parts = parts * 10.0 } } else if c == 46 && !point && i > from { point = true } else { break }; i += 1 }
+  let x = float(n) / parts; Amount { n: if less { 0.0 - x } else { x }, unit: if i == b && b > from { 0 } else { 0 - 1 } }
+}
+let LONG = 20
 fn plan_of(s: Stage, how: str) -> int {
   let key = if get_(s, PERCENTS) != 0 { how + " %" } else { how }; let there = look(s.plans, key); if there >= 0 { return there }
   let first = len(s.want); var touches = 0; var others = false; var begins = false
   var long = 0.0 - 1.0; var delay = 0.0; var curve = 0 - 1; var many = 0; var rest = 0.0; var yoyo = false; var paused = false; var speed = 1.0
   var spread = ALONE; var gap = 0.0; var side = START; var place = ""
-  for one in pieces(how, if has_in(how, ";") { ";" } else { "," }) {
-    let i = find(one, ":") or 0 - 1
-    if i > 0 {
-      let name = trim(slice(one, 0, i) or ""); let v = trim(after(one, i + 1))
-      if name == "duration" { long = max(to_float(v) or 0.0, 0.0) }
-      else if name == "delay" { delay = to_float(v) or 0.0 }
-      else if name == "ease" { curve = curve_of(s, v) }
-      else if name == "repeat" { many = to_int(v) or 0 }
-      else if name == "rest" || name == "repeatDelay" { rest = max(to_float(v) or 0.0, 0.0) }
-      else if name == "yoyo" { yoyo = v != "false" }
-      else if name == "paused" { paused = v != "false" }
-      else if name == "speed" { speed = to_float(v) or 1.0; if speed <= 0.0 { speed = 1.0 } }
-      else if name == "at" { place = v }
-      else if name == "stagger" {
-        spread = EACH; var word = ""
-        for w in split(v, " ") {
-          if let x = to_float(w) { if word == "from" { side = 10 + max(floor(x), 0) } else { gap = x }; if word == "total" { spread = TOTAL } }
-          else if w == "end" { side = END } else if w == "center" { side = CENTER } else if w == "edges" { side = EDGES } else if w == "random" { side = SHUFFLED }
-          word = w
+  let n = len(how); let by = if has_in(how, ";") { 59 } else { 44 }; var i = 0
+  while i < n {
+    # "name: value", up to the next comma that isn't between brackets
+    let a = skip(how, i); var b = a; while b < n && at_(how, b) != 58 && at_(how, b) != by { b += 1 }
+    let c = skip(how, b + 1); let named = at_(how, b) == 58; i = if named { c } else { b }; if named { i = piece_end(how, c, by) }
+    let e = back_to(how, a, b); let d = if named { back_to(how, c, i) } else { c }; i += 1; if e == a { continue }
+    # What's said most often, quickly
+    if named {
+      let q = plain(how, c, d)
+      if q.unit == 0 {
+        let w = if is_word(how, a, e, "x") { 0 } else if is_word(how, a, e, "y") { 1 } else if is_word(how, a, e, "rotation") { 5 } else if is_word(how, a, e, "scale") { 8 } else if is_word(how, a, e, "opacity") { OPACITY } else if is_word(how, a, e, "duration") { LONG } else { 0 - 1 }
+        if w == LONG { long = max(q.n, 0.0); continue }
+        if w > 1 || w >= 0 && get_(s, PERCENTS) == 0 {
+          touches = touches | (if w == OPACITY { SEEN } else { MOVED }); push(s.want, to_number(w, q.n)); if w == 8 { push(s.want, to_number(9, q.n)) }; continue
         }
-      } else { let what = wanted(s, name, v); if what == 0 { others = true } else { touches = touches | what }; if has_in(v, "->") { begins = true } }
+      }
     }
+    let name = slice(how, a, e) or ""; let v = if named { slice(how, c, d) or "" } else { "true" }
+    if name == "duration" { long = max(to_float(v) or 0.0, 0.0) }
+    else if name == "delay" { delay = to_float(v) or 0.0 }
+    else if name == "ease" { curve = curve_of(s, v) }
+    else if name == "repeat" { many = to_int(v) or 0 }
+    else if name == "rest" || name == "repeatDelay" { rest = max(to_float(v) or 0.0, 0.0) }
+    else if name == "yoyo" { yoyo = v != "false" }
+    else if name == "paused" { paused = v != "false" }
+    else if name == "speed" { speed = to_float(v) or 1.0; if speed <= 0.0 { speed = 1.0 } }
+    else if name == "at" { place = v }
+    else if name == "stagger" {
+      spread = EACH; var word = ""
+      for w in split(v, " ") {
+        if let x = to_float(w) { if word == "from" { side = 10 + max(floor(x), 0) } else { gap = x }; if word == "total" { spread = TOTAL } }
+        else if w == "end" { side = END } else if w == "center" { side = CENTER } else if w == "edges" { side = EDGES } else if w == "random" { side = SHUFFLED }
+        word = w
+      }
+    } else { let what = wanted(s, name, v); if what == 0 { others = true } else { touches = touches | what }; if has_in(v, "->") { begins = true } }
   }
   push(s.plan, Plan { first: first, last: len(s.want), touches: touches, others: others, begins: begins, long: long, delay: delay, curve: curve, many: many, rest: rest, yoyo: yoyo, paused: paused, speed: speed, spread: spread, gap: gap, side: side, at: place })
   let n = len(s.plan) - 1; keep(s.plans, key, n); n
@@ -433,6 +461,8 @@ fn wanted(s: Stage, key: str, v: str) -> int {
   for k in 0..(if key == "scale" { 2 } else { 1 }) { push(s.want, Want { which: if i < 0 { i } else { i + k }, use: use, name: if i < 0 { in_css(key) } else { "" }, sort: sort, a: a, b: b, c: c, unit: unit, goal: goal, first: first, begins: len(ways) > 1, start: m.n, start_unit: m.unit }) }
   if i < 0 { 0 } else if i == OPACITY { SEEN } else { MOVED }
 }
+# The same for a plain number
+fn to_number(which: int, x: float) -> Want { Want { which: which, use: use_of(which), name: "", sort: GOAL, a: x, b: 0.0, c: 0.0, unit: 0, goal: "", first: "", begins: false, start: 0.0, start_unit: 0 } }
 # Which of the numbers that everything has that is; -1: none
 fn place_of(key: str) -> int {
   if key == "x" { 0 } else if key == "y" { 1 } else if key == "z" { 2 } else if key == "xPercent" { 3 } else if key == "yPercent" { 4 }
@@ -539,8 +569,8 @@ fn row_of(s: Stage, e: int) -> int {
   try { row[e] = n } else { }; n
 }
 fn found(s: Stage, what: str) -> [int] {
-  let all: [int] = []
-  for w in pieces(what, ",") { let one = trim(w); if starts_with(one, "$") { let e = look(s.names, one); if e > 0 { push(all, e) } else { say(s, "there's no " + one) } } else if len(one) > 0 { matches(s, one, all) } }
+  let all: [int] = []; if at_(what, 0) == 64 { let q = plain(what, 1, len(what)); if q.unit == 0 { let e = floor(q.n); if (s.page.place[e] or 0 - 1) >= 0 { push(all, e) }; return all } }
+  for one in pieces(what) { if starts_with(one, "$") { let e = look(s.names, one); if e > 0 { push(all, e) } else { say(s, "there's no " + one) } } else { matches(s, one, all) } }
   all
 }
 fn say(s: Stage, what: str) { if len(s.said) < 20 { push(s.said, what) } }
@@ -563,7 +593,7 @@ fn defaults(l: Line, how: str) { let n = on(l); let s = l.s; let span = s.span; 
 fn new_line(s: Stage, up: int, kind: int, p: int) -> int {
   let id = get_(s, LATEST) + 1; set_(s, LATEST, id); let n = len(s.span)
   if let q = s.plan[p] {
-    push(s.span, Span { id: id, up: up, top: if up > 1 { if let u = s.span[up] { u.top } else { id } } else { id }, next: 0, before: 0, first: 0, last: 0, kind: kind, bits: if q.yoyo { YOYO } else { 0 }, plan: p, curve: 0, from: 0, to: 0,
+    push(s.span, Span { id: id, up: up, top: if up > 1 { if let u = s.span[up] { u.top } else { id } } else { id }, next: 0, before: 0, first: 0, last: 0, newest: 0, kind: kind, bits: if q.yoyo { YOYO } else { 0 }, plan: p, curve: 0, from: 0, to: 0,
       many: q.many, begin: 0.0, once: 0.0, rest: q.rest, long: 0.0, mark: 0.0, at: if q.paused { 0.0 - 1.0 } else { 0.0 }, rate: if q.paused { 0.0 } else { q.speed }, speed: q.speed })
     push(s.shown, 0.0 - 1.0); push(s.inner, 0.0 - 1.0); push(s.ended, 0 - 1)
   }
@@ -628,7 +658,7 @@ fn place_it(s: Stage, n: int, up: int, p: int) {
   let span = s.span; if let x = span[n] { if let q = s.plan[p] {
     let begin = even_time(max(spot(s, up, q.at, whole_of(x) / x.speed) + q.delay, 0.0))
     try { span[n].begin = begin } else { }; try { span[n].mark = begin } else { }
-    link(s, n)
+    link(s, n); try { span[up].newest = n } else { }
   } }
 }
 # Where that is: "1.5", "+=1", "-=25%", "<", "<0.2", ">-0.1", "intro", "intro+=1". long: how long the new one takes
@@ -655,6 +685,7 @@ fn amount(words: str, there: float, long: float) -> float {
 }
 # The one that was put on it last
 fn recent(s: Stage, up: int) -> int {
+  if let u = s.span[up] { if let x = s.span[u.newest] { if x.id != 0 && x.up == up { return u.newest } } }
   var best = 0; var id = 0; var c = if let u = s.span[up] { u.last } else { 0 }
   while c != 0 { if let x = s.span[c] { if x.id > id { id = x.id; best = c }; c = x.before } else { c = 0 } }
   best
@@ -681,7 +712,8 @@ fn link(s: Stage, n: int) {
     try { span[n].before = b } else { }; try { span[n].next = a } else { }; try { span[n].bits = bits } else { }
     if b != 0 { try { span[b].next = n } else { } } else { try { span[up].first = n } else { } }
     if a != 0 { try { span[a].before = n } else { } } else { try { span[up].last = n } else { } }
-    if up != 1 { grown(s, up) }
+    # A line is as long as what's on it.
+    if up != 1 { if let u = span[up] { let end = even_time(x.begin + whole_of(x) / x.speed); if end > u.once { long_as(s, up, u, end) } } }
   }
 }
 fn unlink(s: Stage, n: int) {
@@ -694,17 +726,15 @@ fn unlink(s: Stage, n: int) {
     if a != 0 { try { span[a].before = b } else { } } else { try { span[up].last = b } else { } }
   }
 }
-# A line is as long as what's on it, and so is the one that it's on itself.
+# Something on it is shorter or longer now, and so may be the one that it's on itself.
 fn grown(s: Stage, n: int) {
   let span = s.span; var end = 0.0; var c = if let u = span[n] { u.first } else { 0 }
   while c != 0 { if let x = span[c] { end = max(end, x.begin + whole_of(x) / x.speed); c = x.next } else { c = 0 } }
-  end = even_time(end)
-  if let u = span[n] {
-    if u.once == end { return }
-    let up = u.up; let whole = whole_of(u); let off = u.bits & LINKED == 0
-    try { span[n].once = end } else { }
-    if off { if (s.shown[n] or 0.0) >= whole { anchor(s, n, whole, u.speed) } } else if up > 1 { grown(s, up) }
-  }
+  end = even_time(end); if let u = span[n] { if u.once != end { long_as(s, n, u, end) } }
+}
+fn long_as(s: Stage, n: int, u: Span, end: float) {
+  let span = s.span; let whole = whole_of(u); try { span[n].once = end } else { }
+  if u.bits & LINKED == 0 { if (s.shown[n] or 0.0) >= whole { anchor(s, n, whole, u.speed) } } else if u.up > 1 { grown(s, u.up) }
 }
 
 # ---- playing, pausing, turning round ----
@@ -766,6 +796,17 @@ fn again(s: Stage, n: int) {
     if x.kind == MOVES { let bits = x.bits | CLAIMS; try { span[n].bits = bits } else { } }
     var c = x.first; while c != 0 { again(s, c); c = if let y = span[c] { y.next } else { 0 } }
   }
+}
+
+# Which of these things does nothing move any more?
+fn at_rest(l: Line, those: [int]) -> [int] {
+  let s = l.s; let all: [int] = []
+  for e in those {
+    let r = s.row[e] or 0; var moved = false
+    for i in 0..ACROSS { if let x = s.span[s.owner[r + i] or 0] { if x.id != 0 && x.rate != 0.0 && x.bits & LINKED != 0 { moved = true; break } } }
+    if !moved { push(all, e) }
+  }
+  all
 }
 
 # ---- one step ----
@@ -887,17 +928,27 @@ fn is_sure(s: Stage, x: Span, k: int) -> bool {
   if let p = s.plan[x.plan] {
     let held = s.held; let round = get_(s, ROUND); if (held[e] or 0) == round { return false }      # (what it is now isn't yet what it will be)
     var sure = true
-    if p.touches != 0 && (s.seen[e] or 0) != 2 { sure = false; ask(s, e, "", "") }
-    if p.others { for w in p.first..p.last { if let y = s.want[w] { if y.which < 0 && !cell_sure(s, e, y) { sure = false } } } }
+    # If they begin one after the other, the page is asked about all of them at once: each time, it has to work everything out anew. That's
+    # only for what nothing else on the page has a say in.
+    if p.touches != 0 && (s.seen[e] or 0) != 2 { sure = false; let seen = s.seen; for j in x.from..x.to { let o = s.who[j] or 0; if (seen[o] or 0) == 0 { try { seen[o] = 1 } else { }; ask(s, o, 0, 0) } } }
+    if p.others { for w in p.first..p.last { if let y = s.want[w] { if y.which < 0 && !cell_sure(s, e, y) {
+      sure = false; if own(y.name) { for j in k + 1..x.to { let o = s.who[j] or 0; let c = cell_of(s, o, y.name); if (s.cells[c + SHAPE] or 0) == 0 { ask_cell(s, o, c) } } }
+    } } } }
     if !sure { try { held[e] = round } else { } }
     return sure
   }
   true
 }
-fn ask(s: Stage, e: int, name: str, words: str) {
-  if name == "" { let seen = s.seen; if (seen[e] or 0) != 0 { return }; try { seen[e] = 1 } else { } }
-  else { let k = str(e) + "/" + name + "/" + words; let there = look(s.heard, k); if there == 0 { return }; if there < 0 { keep(s.heard, k, 0) } else { hear(s, e, name, words, 0) } }      # (0: it was asked, and hasn't said it yet)
-  push(s.asks, e); push(s.ask, name); push(s.ask, words)
+# A colour of the letters comes from what's around a thing, and widths depend on it. These don't.
+fn own(name: str) -> bool { name == "background-color" || name == "box-shadow" || name == "filter" || starts_with(name, "border-") && ends_with(name, "radius") }
+fn ask(s: Stage, e: int, name: int, words: int) { let asks = s.asks; push(asks, e); push(asks, name); push(asks, words) }
+# What is cell c of thing e now?
+fn ask_cell(s: Stage, e: int, c: int) { let cells = s.cells; if (cells[c + SHAPE] or 0) >= 0 { try { cells[c + SHAPE] = 0 - 1 } else { }; ask(s, e, cells[c + NAME] or 0, 0) } }
+# What do these words come to there?
+fn ask_words(s: Stage, e: int, name: str, words: str) {
+  let k = str(e) + "/" + name + "/" + words; let there = look(s.heard, k); if there == 0 { return }      # (0: it was asked, and hasn't said it yet)
+  if there < 0 { keep(s.heard, k, 0) } else { hear(s, e, name, words, 0) }
+  ask(s, e, text_of(s, name), text_of(s, words))
 }
 # Line n, and all that it's on, have to be shown again, even if the time is the same.
 fn stale(s: Stage, n: int) { let span = s.span; var c = n; while c > 1 { if let x = span[c] { let bits = x.bits | STALE; try { span[c].bits = bits } else { }; c = x.up } else { c = 0 } } }
@@ -951,7 +1002,7 @@ fn foreseen(s: Stage, n: int) -> bool {
 
 # ---- everything else that a thing has: widths, colours, words ----
 
-fn clear(t: Table) { let spot = t.spot; if len(t.words) > 1 { for i in 0..len(spot) { try { spot[i] = 0 } else { } }; while len(t.words) > 1 { let a = pop(t.words) or ""; let b = pop(t.value) or 0 } } }
+fn clear(t: Table) { let spot = t.spot; if len(t.words) > 1 { for i in 0..len(spot) { try { spot[i] = 0 } else { } }; while len(t.words) > 1 { let a = pop(t.words) or ""; let b = pop(t.value) or 0; let c = pop(t.hash) or 0 } } }
 # Which of `texts` these words are. (The empty ones stand for whatever was there before anything was moved.)
 fn text_of(s: Stage, w: str) -> int { let there = look(s.texts, w); if there > 0 { return there }; let n = len(s.texts.words); keep(s.texts, w, n); n }
 fn words_of(s: Stage, n: int) -> str { s.texts.words[n] or "" }
@@ -976,12 +1027,12 @@ fn claim_way(s: Stage, v: int, top: int) { let cells = s.cells; let c = s.ways[v
 fn heard_of(s: Stage, e: int, name: str, words: str) -> int { let v = look(s.heard, str(e) + "/" + name + "/" + words); if v > 0 && v >> 20 == get_(s, ROUND) - 1 & 1023 { v & 1048575 } else { 0 } }
 # Has the page said what this property is now, and what the words of the program come to?
 fn cell_sure(s: Stage, e: int, y: Want) -> bool {
-  let c = cell_of(s, e, y.name); let shape = s.cells[c + SHAPE] or 0
-  if (shape == 0 || (s.cells[c + EXACT] or 0) != 0 || starts_with(words_of(s, shape), "calc(")) && heard_of(s, e, y.name, "") <= 0 { ask(s, e, y.name, ""); return false }
+  let c = cell_of(s, e, y.name); let shape = s.cells[c + SHAPE] or 0; if shape < 0 { return false }
+  if shape == 0 || (s.cells[c + EXACT] or 0) != 0 || starts_with(words_of(s, shape), "calc(") && heard_of(s, e, y.name, "") <= 0 { ask_cell(s, e, c); return false }
   if y.sort != GOAL && !y.begins { return true }
   var sure = true; let like = words_of(s, shape); let many = s.cells[c + COUNT] or 0
-  if y.sort == GOAL && unlike(y.goal, y.name, like, many) && heard_of(s, e, y.name, y.goal) <= 0 { ask(s, e, y.name, y.goal); sure = false }
-  if y.begins && unlike(y.first, y.name, like, many) && heard_of(s, e, y.name, y.first) <= 0 { ask(s, e, y.name, y.first); sure = false }
+  if y.sort == GOAL && unlike(y.goal, y.name, like, many) && heard_of(s, e, y.name, y.goal) <= 0 { ask_words(s, e, y.name, y.goal); sure = false }
+  if y.begins && unlike(y.first, y.name, like, many) && heard_of(s, e, y.name, y.first) <= 0 { ask_words(s, e, y.name, y.first); sure = false }
   sure
 }
 # Only the page can say what these words come to: "50%", "auto", "red"
@@ -1094,35 +1145,37 @@ fn pointer_x(l: Line) -> float { l.s.facts[3] or 0.0 }
 fn pointer_y(l: Line) -> float { l.s.facts[4] or 0.0 }
 fn calm(l: Line) -> bool { (l.s.facts[5] or 0.0) != 0.0 }
 
-# The answers to `asks`, in their order
-fn told(l: Line, answers: [str]) {
-  let s = l.s
-  for i in 0..len(s.asks) {
-    let e = s.asks[i] or 0; let name = s.ask[2 * i] or ""; let words = s.ask[2 * i + 1] or ""; let a = answers[i] or ""
-    if name == "" { stands(s, e, a) }
-    else if words == "" {
-      let c = cell_of(s, e, name); let numbers: [float] = []; let shape = take_apart(a, name == "text", numbers); let at = room_for(s, c, len(numbers)); let cells = s.cells; let extra = s.extra
-      for i in 0..len(numbers) { let x = numbers[i] or 0.0; try { extra[at + i] = x } else { } }
-      try { cells[c + SHAPE] = text_of(s, shape) } else { }; try { cells[c + COUNT] = len(numbers) } else { }; try { cells[c + EXACT] = 0 } else { }; hear(s, e, name, words, said_now(s, 1))
-    }
-    else { hear(s, e, name, words, said_now(s, text_of(s, a))) }
+# The answers to `asks`, in their order. Where things stand is in `numbers`: how much of it can be seen, how many numbers its matrix has (0, 6
+# or 16), and those. The others are words.
+fn told(l: Line, numbers: [float], said: [str]) {
+  let s = l.s; let cells = s.cells; let extra = s.extra; var i = 0; var k = 0
+  for q in 0..len(s.asks) / 3 {
+    let e = s.asks[3 * q] or 0; let n = s.asks[3 * q + 1] or 0; let w = s.asks[3 * q + 2] or 0
+    if n == 0 { i = stands(s, e, numbers, i); continue }
+    let name = words_of(s, n); let a = said[k] or ""; k += 1
+    if w != 0 { hear(s, e, name, words_of(s, w), said_now(s, text_of(s, a))); continue }
+    let c = cell_of(s, e, name); let all: [float] = []; let shape = take_apart(a, name == "text", all); let at = room_for(s, c, len(all))
+    for j in 0..len(all) { let x = all[j] or 0.0; try { extra[at + j] = x } else { } }
+    try { cells[c + SHAPE] = text_of(s, shape) } else { }; try { cells[c + COUNT] = len(all) } else { }; try { cells[c + EXACT] = 0 } else { }
+    if starts_with(shape, "calc(") { let key = str(e) + "/" + name + "/"; if look(s.heard, key) < 0 { keep(s.heard, key, 0) }; hear(s, e, name, "", said_now(s, 1)) }
   }
-  empty(s.asks); while len(s.ask) > 0 { let gone = pop(s.ask) or "" }
+  empty(s.asks)
 }
 fn said_now(s: Stage, n: int) -> int { (get_(s, ROUND) & 1023) << 20 | n }
 fn hear(s: Stage, e: int, name: str, words: str, v: int) { let heard = s.heard; let k = entry(heard, str(e) + "/" + name + "/" + words); if k > 0 { let value = heard.value; try { value[k] = v } else { } } }
-# Where thing e stands, and how: "opacity|matrix(...)", as a style sheet's words come to
-fn stands(s: Stage, e: int, words: str) {
-  let r = row_of(s, e); let num = s.num; let home = s.home; let seen = s.seen; try { seen[e] = 2 } else { }; let parts = split(words, "|"); let m = inside_of(parts[1] or "")
-  let deg = 180.0 / PI; try { num[r + OPACITY] = to_float(parts[0] or "") or 1.0 } else { }
-  if len(m) == 6 {
-    let a = m[0] or 1.0; let b = m[1] or 0.0; let c = m[2] or 0.0; let d = m[3] or 1.0; let wide = sqrt(a * a + b * b); let area = a * d - b * c
-    try { num[r] = m[4]; num[r + 1] = m[5]; num[r + 5] = atan2(b, a) * deg; num[r + 8] = wide; num[r + 9] = if wide > 0.0 { area / wide } else { d }; num[r + 10] = if area != 0.0 { atan2(a * c + b * d, area) * deg } else { 0.0 } } else { }
-  } else if len(m) == 16 {
-    let a = m[0] or 1.0; let b = m[1] or 0.0; let c = m[2] or 0.0; let wide = sqrt(a * a + b * b + c * c); let d = m[4] or 0.0; let f = m[5] or 1.0; let g = m[6] or 0.0; let high = sqrt(d * d + f * f + g * g)
-    try { num[r] = m[12]; num[r + 1] = m[13]; num[r + 2] = m[14]; num[r + 5] = atan2(b, a) * deg; num[r + 6] = atan2(if high > 0.0 { g / high } else { 0.0 }, m[10]) * deg; num[r + 7] = atan2(0.0 - c, sqrt(a * a + b * b)) * deg; num[r + 8] = wide; num[r + 9] = high } else { }
+# Where thing e stands, and how, from number i on. Gives which number comes after those.
+fn stands(s: Stage, e: int, m: [float], i: int) -> int {
+  let r = row_of(s, e); let num = s.num; let home = s.home; let seen = s.seen; let many = floor(m[i + 1] or 0.0); let k = i + 2; let deg = 180.0 / PI
+  try { seen[e] = 2 } else { }; try { num[r + OPACITY] = m[i] } else { }; touch(s, e, MOVED)      # (it gets a transform right away: each time that a thing gets its first one, the browser lays out what's around it anew)
+  if many == 6 {
+    let a = m[k] or 1.0; let b = m[k + 1] or 0.0; let c = m[k + 2] or 0.0; let d = m[k + 3] or 1.0; let wide = sqrt(a * a + b * b); let area = a * d - b * c
+    try { num[r] = m[k + 4]; num[r + 1] = m[k + 5]; num[r + 5] = atan2(b, a) * deg; num[r + 8] = wide; num[r + 9] = if wide > 0.0 { area / wide } else { d }; num[r + 10] = if area != 0.0 { atan2(a * c + b * d, area) * deg } else { 0.0 } } else { }
+  } else if many == 16 {
+    let a = m[k] or 1.0; let b = m[k + 1] or 0.0; let c = m[k + 2] or 0.0; let wide = sqrt(a * a + b * b + c * c); let d = m[k + 4] or 0.0; let f = m[k + 5] or 1.0; let g = m[k + 6] or 0.0; let high = sqrt(d * d + f * f + g * g)
+    try { num[r] = m[k + 12]; num[r + 1] = m[k + 13]; num[r + 2] = m[k + 14]; num[r + 5] = atan2(b, a) * deg; num[r + 6] = atan2(if high > 0.0 { g / high } else { 0.0 }, m[k + 10]) * deg; num[r + 7] = atan2(0.0 - c, sqrt(a * a + b * b)) * deg; num[r + 8] = wide; num[r + 9] = high } else { }
   }
-  for i in 0..ACROSS { try { home[r + i] = num[r + i] } else { } }
+  for j in 0..ACROSS { try { home[r + j] = num[r + j] } else { } }
+  k + many
 }
 
 # ---- who is meant ----
@@ -1151,11 +1204,20 @@ fn matches(s: Stage, one: str, all: [int]) {
   let p = s.page; var g = look(p.group, one)
   if g < 0 {
     g = len(p.hits); push(p.hits, 0); keep(p.group, one, g)
-    if selector(s, one) { for i in 0..len(p.at) { if fits(p, i, 0) { push(p.hits, p.flat[p.at[i] or 0] or 0) } } } else { say(s, "the selector \"" + one + "\" isn't one that's known here") }
+    if simple(p, one) { } else if selector(s, one) { for i in 0..len(p.at) { if fits(p, i, 0) { push(p.hits, p.flat[p.at[i] or 0] or 0) } } } else { say(s, "the selector \"" + one + "\" isn't one that's known here") }
     let hits = p.hits; let many = len(hits) - g - 1; try { hits[g] = many } else { }
     if many == 0 { say(s, "nothing on the page is " + one) }
   }
   for i in 1..(p.hits[g] or 0) + 1 { push(all, p.hits[g + i] or 0) }
+}
+# ".card", "#menu" and "h1" don't have to be looked at for long.
+fn simple(p: Page, one: str) -> bool {
+  let c = at_(one, 0); let from = if c == 46 || c == 35 { 1 } else { 0 }; if from == 0 && !letter(c) || from == len(one) || name_end(one, from) != len(one) { return false }
+  let name = after(one, from); var a = look(p.words, name); if from == 0 && a <= 0 { a = look(p.words, lower(name)) }
+  let flat = p.flat; let hits = p.hits; if a <= 0 { return true }
+  if c == 46 { for at in p.at { for k in at + 6..at + 6 + (flat[at + 4] or 0) { if (flat[k] or 0) == a { push(hits, flat[at] or 0); break } } } }
+  else { let k = if c == 35 { 3 } else { 2 }; for at in p.at { if (flat[at + k] or 0) == a { push(hits, flat[at] or 0) } } }
+  true
 }
 fn name_end(w: str, i: int) -> int { var j = i; while letter(at_(w, j)) || digit(at_(w, j)) || at_(w, j) == 45 { j += 1 }; j }
 # Is element i one that passes the tests from number k on?

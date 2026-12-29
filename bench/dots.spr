@@ -1,0 +1,25 @@
+import gsap
+
+struct App { line: gsap.Line, seed: int }
+
+fn start(g: gsap.Line) -> App { App { line: gsap.timeline(g, "paused: true, duration: 0.5"), seed: 7 } }
+
+fn turn(g: gsap.Line, a: inout App) {
+  if gsap.clicked(g, "#each") {
+    var i = 0
+    for d in gsap.all(g, ".dot") {
+      gsap.to(g, d, "x: " + str(i * 37 % 500) + ", y: " + str(i * 17 % 300) + ", rotation: " + str(i * 29 % 360) + ", scale: " + str(0.5 + float(i % 10) / 10.0) + ", opacity: " + str(0.3 + float(i % 7) / 10.0) + ", duration: 1.5, repeat: -1, yoyo: true")
+      i += 1
+    }
+  }
+  if gsap.clicked(g, "#one") { gsap.to(g, ".dot", "x: 400, y: 250, rotation: 360, scale: 0.5, opacity: 0.5, duration: 1.5, repeat: -1, yoyo: true, stagger: 0.0005") }
+  if gsap.clicked(g, "#paint") { gsap.to(g, ".dot:nth-child(2n)", "background-color: #d9622b, width: 30, border-radius: 8, duration: 1.5, repeat: -1, yoyo: true") }
+  if gsap.clicked(g, "#line") {
+    var i = 0
+    for d in gsap.all(g, ".dot") {
+      if i < 500 { gsap.to(a.line, d, "x: " + str(i * 37 % 500) + ", y: " + str(i * 17 % 300) + ", rotation: " + str(i * 29 % 360) + ", at: " + str(float(i) * 0.05)) }
+      i += 1
+    }
+  }
+  if gsap.clicked(g, "#seek") { a.seed = a.seed * 48271 % 2147483647; gsap.seek(a.line, float(a.seed) / 2147483647.0 * gsap.length(a.line)) }
+}

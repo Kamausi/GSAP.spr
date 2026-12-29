@@ -1,0 +1,9 @@
+// By hand: loops written for just these things
+import { goal, dots, press, places, LINE } from './dots.js';
+const out = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - (1 - t) * (1 - t)), run = (f) => { const from = performance.now(); const frame = () => { f((performance.now() - from) / 1000); requestAnimationFrame(frame); }; frame(); }, wave = (t) => { t /= 1.5; const n = Math.floor(t); return t <= 0 ? 0 : out(n % 2 ? n + 1 - t : t - n); };
+const show = (s, x, y, turn, size, clear) => { s.transform = `translate(${x.toFixed(2)}px,${y.toFixed(2)}px) rotate(${turn.toFixed(2)}deg) scale(${size.toFixed(4)})`; s.opacity = clear.toFixed(4); };
+press('each', () => { const all = dots().map((d) => d.style), g = all.map((_, i) => goal(i)); run((t) => { const r = wave(t); for (let i = 0; i < all.length; i++) { const e = g[i]; show(all[i], e.x * r, e.y * r, e.turn * r, 1 + (e.size - 1) * r, 1 + (e.clear - 1) * r); } }); });
+press('one', () => { const all = dots().map((d) => d.style); run((t) => { for (let i = 0; i < all.length; i++) { const r = wave(t - i * 0.0005); show(all[i], 400 * r, 250 * r, 360 * r, 1 - 0.5 * r, 1 - 0.5 * r); } }); });
+press('paint', () => { const all = [...document.querySelectorAll('.dot:nth-child(2n)')].map((d) => d.style); run((t) => { const r = wave(t), c = `rgb(${Math.round(60 + 157 * r)},${Math.round(120 - 22 * r)},${Math.round(200 - 157 * r)})`, w = (12 + 18 * r).toFixed(2) + 'px', b = (2 + 6 * r).toFixed(2) + 'px'; for (const s of all) { s.backgroundColor = c; s.width = w; s.borderRadius = b; } }); });
+let line; press('line', () => { line = dots().slice(0, LINE).map((d, i) => [d.style, goal(i), i * 0.05]); });
+const next = places(); press('seek', () => { const t = next() * (0.5 + (LINE - 1) * 0.05); for (const [s, g, at] of line) { const r = out((t - at) / 0.5); s.transform = `translate(${(g.x * r).toFixed(2)}px,${(g.y * r).toFixed(2)}px) rotate(${(g.turn * r).toFixed(2)}deg)`; } });

@@ -96,7 +96,7 @@ const play = (k, does, vars, all) => {
   const T = Object.fromEntries(NAMES.map((n) => [n, { x: 0, y: 0, rotation: 0, opacity: 1, skewX: 0 }]));
   let ended = 0, backed = 0; const tl = gsap.timeline({ ...vars, onComplete: () => { ended++; }, onReverseComplete: () => { backed++; } }); them(does, tl, T);
   const g = F.start_(); for (const n of NAMES) F.thing_(g, n); const l = F.line_(g, words({ vars })); ours(does, l); F.step_(g, 0); gsap.updateRoot(clock);
-  let told = ''; const bad = [], did = [], close = (a, b) => Math.abs(a - b) <= 0.005;      // (GSAP rounds its times)
+  let told = ''; const bad = [], did = [], close = (a, b) => Math.abs(a - b) <= 0.005;      // (GSAP rounds its times, and so what moves quickly is somewhere else by a hundredth)
   ended = backed = 0;
   for (let i = 0; i < 40 && !bad.length; i++) {
     const at_end = close(F.now_(l), all), how = !i || often(70) ? '' : one(at_end ? ['play', 'pause', 'reverse', 'restart'] : F.now_(l) > 0 ? ['play', 'pause', 'reverse', 'restart', 'speed'] : ['play', 'pause', 'restart']);      // (at its very beginning, GSAP turns round to its end; and one that's over goes on in the middle if its speed changes)
@@ -105,7 +105,7 @@ const play = (k, does, vars, all) => {
     clock += dt; gsap.updateRoot(clock); F.step_(g, dt); did.push(`${told}${told ? ' ' : ''}${+dt.toFixed(3)}`);
     // (going back in the break between two rounds, GSAP undoes what's set at the end of the round before it gets there)
     const breaks = tl.reversed() && vars.repeatDelay && tl.totalTime() % (tl.duration() + vars.repeatDelay) > tl.duration();
-    if (!breaks) for (const n of NAMES) for (const p of PROPS) if (!both.has(n + p)) { checks++; const a = F.get_(g, '$' + n, p), b = T[n][p]; if (!close(a, b) && bad.length < 4) bad.push(`${n}.${p} is ${a}, and should be ${b}`); }
+    if (!breaks) for (const n of NAMES) for (const p of PROPS) if (!both.has(n + p)) { checks++; const a = F.get_(g, '$' + n, p), b = T[n][p]; if (Math.abs(a - b) > 0.02 && bad.length < 4) bad.push(`${n}.${p} is ${a}, and should be ${b}`); }
     const now = F.now_(l); if (!close(now, tl.totalTime())) bad.push(`its time is ${now}, and should be ${tl.totalTime()}`); // (it doesn't always say so when a line that's repeated does more than one round in a step)
     if (all && !(told && at_end) && F.over_(l) !== (ended + backed > 0) && !(vars.repeat && F.over_(l))) bad.push(`it's ${F.over_(l) ? '' : 'not '}over (${ended} ${backed})`); ended = backed = 0;
   }

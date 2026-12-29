@@ -23,10 +23,12 @@
 The numbers are the same ones (the tests compare them), but for these:
 
 - **Afterwards, the page's own style holds again.** When a `from` has ended, or something is back where it was, GSAP.spr takes away what it has
-  written. So a card that has come in still follows `.card:hover` in your style sheet, and a width of 50% is still 50% when the
+  written, a fifth of a second later. So a card that has come in still follows `.card:hover` in your style sheet, and a width of 50% is still 50% when the
   window changes. In GSAP that takes `clearProps`.
+- **Before a movement begins, too.** If you go back to a time before it, a list is as tall as what's in it, and letters have the colour of what's
+  around them. In GSAP they keep the numbers that were measured when the movement began.
 - **Percent stay percent.** From `200px` to `50%`, the browser is told both parts (`calc(...)`), so it's also right when the window changes
-  halfway.
+  halfway. It's the same with `x: 50%`: GSAP turns the pixels where it begins into percent first.
 - **Lengths aren't rounded.** GSAP rounds widths, heights and so on to whole pixels while they move (`autoRound`).
 - **Colours keep their hue.** From or to `transparent`, GSAP goes by way of black.
 - **What can't be below 0 stops there.** `width: 0, ease: back.in` goes below 0 for a moment. Browsers ignore a width like that, and in GSAP

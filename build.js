@@ -25,7 +25,8 @@ fn gsap_page_(g: gsap.Line, words: [str], flat: [int]) { gsap.page(g, words, fla
 fn gsap_know_(g: gsap.Line, facts: [float]) { gsap.know(g, facts) }
 fn gsap_start_(g: gsap.Line) -> ${app ? `${app} { start(g) }` : 'int { start(g); 0 }'}
 fn gsap_step_(g: gsap.Line, dt: float) -> int { if dt < 0.0 { gsap.step_on(g) } else { gsap.step(g, dt) }; gsap.after_step(g) }
-fn gsap_told_(g: gsap.Line, answers: [str]) { gsap.told(g, answers) }
+fn gsap_told_(g: gsap.Line, numbers: [float], said: [str]) { gsap.told(g, numbers, said) }
+fn gsap_rests_(g: gsap.Line, those: [int]) -> [int] { gsap.at_rest(g, those) }
 fn gsap_said_(g: gsap.Line) -> [str] { gsap.warnings(g) }
 ${turn ? `fn gsap_turn_() -> int { 1 }
 fn gsap_event_(g: gsap.Line, ${app ? `a: ${turn[1] ? 'inout ' : ''}${app}` : 'a: int'}, kind: int, to: int, from: int, key: str) { gsap.happened(g, kind, to, from, key); turn(g${app ? `, ${turn[1] ? '&' : ''}a` : ''}); gsap.quiet(g) }
