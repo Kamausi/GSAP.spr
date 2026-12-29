@@ -34,17 +34,24 @@ fn turn(g: gsap.Line) {
 
 ## Try it
 
-You need [Node](https://nodejs.org) and Sprout's compiler, in a folder next to this one:
+You need [Node](https://nodejs.org), and Sprout itself:
 
 ```
 git clone https://github.com/Kamausi/Sprout
-git clone https://github.com/Kamausi/GSAP.spr
-cd GSAP.spr
-node build.js examples/cards.html cards.built.html
+export PATH="$PATH:$PWD/Sprout/bin"
 ```
 
-Then open `cards.built.html`. It needs no server and nothing from the net. For a page that's made in another way,
-`node build.js intro.spr intro.js` gives just the script.
+Then a page that moves takes four lines:
+
+```
+sprout new site gsap       # a folder with a page and its movements in it
+cd site
+sprout dev                 # shows the page, and anew whenever you save
+sprout build               # makes one file: no server, nothing from the net
+```
+
+The cards above are in [examples/cards.html](examples/cards.html): in a copy of this repository, `sprout dev examples/cards.html`
+shows them. For a page that's made in another way, `node build.js intro.spr intro.js` gives just the script.
 
 ## What there is
 

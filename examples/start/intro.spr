@@ -1,0 +1,14 @@
+# What moves in index.html. `sprout dev` shows it, and anew whenever you save.
+import gsap
+
+fn start(g: gsap.Line) {
+  let t = gsap.timeline(g, "duration: 0.6, ease: power3.out")
+  gsap.from(t, "h1", "y: 40, opacity: 0")
+  gsap.from(t, ".card", "y: 60, opacity: 0, stagger: 0.1, at: <0.2")
+}
+
+# What it does when something has happened.
+fn turn(g: gsap.Line) {
+  if gsap.hovered(g, ".card") { gsap.to(g, gsap.which(g), "y: -8, duration: 0.25") }
+  if gsap.left(g, ".card") { gsap.to(g, gsap.which(g), "y: 0, duration: 0.4") }
+}
